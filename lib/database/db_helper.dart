@@ -21,7 +21,7 @@ class DBHelper {
     return await openDatabase(
       path,
       version:
-          26, // 👈 Subida a versión 26 para campos de Alimentos y Vencimiento
+          27, // 👈 Subido a versión 27 para productos específicos en fidelidad
       onCreate: _createDB,
       onUpgrade: _onUpgrade,
     );
@@ -84,6 +84,7 @@ class DBHelper {
         monto_minimo REAL DEFAULT 0,
         foto_path TEXT,
         activa INTEGER DEFAULT 1,
+        productos_aplicables TEXT DEFAULT '',
         ultima_modificacion TEXT
       )
     ''');
@@ -336,6 +337,14 @@ class DBHelper {
       try {
         await db.execute(
           "UPDATE productos SET tipo = 'Producto' WHERE tipo IS NULL OR tipo = ''",
+        );
+      } catch (_) {}
+    }
+
+    if (oldVersion < 27) {
+      try {
+        await db.execute(
+          "ALTER TABLE tarjetas_fidelidad ADD COLUMN productos_aplicables TEXT DEFAULT ''",
         );
       } catch (_) {}
     }

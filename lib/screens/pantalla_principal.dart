@@ -2823,8 +2823,17 @@ class _PantallaPrincipalState extends State<PantallaPrincipal>
         double pFinal = pOriginal - (pOriginal * (descVal / 100));
 
         if (descVal > 0) {
+          String? vencOferta = formatearVencimientoDescuento(
+            p['fecha_fin_descuento'],
+            corto: false,
+          );
           sb.writeln("• *$nombre* (En Oferta 🔥)");
-          sb.writeln(" ↳ Precio: *${formatMoney(pFinal)}* ~${formatMoney(pOriginal)}~ (-${descVal.toStringAsFixed(0)}%)");
+          sb.writeln(
+            " ↳ Precio: *${formatMoney(pFinal)}* ~${formatMoney(pOriginal)}~ (-${descVal.toStringAsFixed(0)}%)",
+          );
+          if (vencOferta != null) {
+            sb.writeln("   ⏳ *Oferta válida $vencOferta*");
+          }
         } else {
           sb.writeln("• *$nombre*");
           sb.writeln(" ↳ Precio: *${formatMoney(pFinal)}*");
@@ -3314,8 +3323,16 @@ class _PantallaPrincipalState extends State<PantallaPrincipal>
       double precioFinal = precioOriginal - (precioOriginal * (descPct / 100));
 
       if (descPct > 0) {
+        String? vencOferta = formatearVencimientoDescuento(
+          p['fecha_fin_descuento'],
+          corto: false,
+        );
         text += "\n❌ Antes: ~\$${precioOriginal.toStringAsFixed(0)}~";
-        text += "\n🔥 *AHORA: \$${precioFinal.toStringAsFixed(0)}* (-${descPct.toStringAsFixed(0)}%)";
+        text +=
+            "\n🔥 *AHORA: \$${precioFinal.toStringAsFixed(0)}* (-${_formatDesc(descPct)}%)";
+        if (vencOferta != null) {
+          text += "\n⏳ *Oferta válida $vencOferta*";
+        }
       } else {
         text += "\n💰 *Precio: \$${precioFinal.toStringAsFixed(0)}*";
       }

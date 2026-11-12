@@ -27,6 +27,7 @@ class ServicioFidelidad {
     String? clienteNombre,
     double? montoMinimo,
     String? origen, // 👈 NUEVO: 'Punto manual' o 'Pedido #15'
+    String? productosAplicables, // 👈 IDs de productos específicos en JSON
   }) async {
     String vendorHash = vendorUid.length > 4 ? vendorUid.substring(0, 4) : vendorUid;
     String token = "boxi_fidelidad_${DateTime.now().millisecondsSinceEpoch}_$vendorHash".trim();
@@ -46,6 +47,7 @@ class ServicioFidelidad {
       'premioDesc': premioDesc,
       'montoMinimo': montoMinimo ?? 0.0,
       'clienteTelefono': clienteTelefono,
+      'productosAplicables': productosAplicables ?? '',
       'clienteNombre': clienteNombre ?? '',
       'origen': origen ?? 'Punto manual', // 👈 Se guarda el origen
       'usado': false,
@@ -435,9 +437,9 @@ class ServicioFidelidad {
             'premio_descripcion': cData['premioDesc'] ?? cData['titulo'] ?? '',
             'monto_minimo': ((cData['montoMinimo'] ?? 0) as num).toDouble(),
             'activa': ((cData['activa'] ?? 1) as num).toInt(),
+            'productos_aplicables': cData['productosAplicables'] ?? '',
             'ultima_modificacion': DateTime.now().toIso8601String(),
           }, conflictAlgorithm: ConflictAlgorithm.replace);
-
           final clientSnap = await FirebaseFirestore.instance
               .collection('usuarios')
               .doc(uid)

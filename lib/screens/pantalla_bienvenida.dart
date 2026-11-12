@@ -23,6 +23,7 @@ import 'pantalla_premium.dart';
 import 'servicio_auth.dart';
 import 'servicio_nube.dart';
 import 'servicio_respaldo.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 // ============================================================
 // SERVICIO DE CONTRASEÑA ADMIN (Firebase + SQLite offline)
@@ -206,6 +207,7 @@ class _PantallaBienvenidaState extends State<PantallaBienvenida>
       _primeraCargaEjecutada = true;
       _sincronizarAlEntrar();
       _verificarReembolsosEnSilencio();
+      _verificarPromocionJuego(); // 🔥 Comprueba la promoción del juego cada 3 días
     } else {
       if (mounted) setState(() => _cargandoDatos = false); // INSTANTÁNEO 0s
     }
@@ -385,6 +387,51 @@ class _PantallaBienvenidaState extends State<PantallaBienvenida>
     }
   }
   
+  Future<void> _verificarPromocionJuego() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+
+      // 1. 🛡️ REGLA: Nunca mostrar la primera vez que abren la app
+      bool yaAbiertoAntes = prefs.getBool('boxi_ya_abierto_antes') ?? false;
+      if (!yaAbiertoAntes) {
+        await prefs.setBool('boxi_ya_abierto_antes', true);
+        return;
+      }
+
+      // 2. 🌐 REGLA: Solo si tiene conexión a internet activa
+      if (!await ServicioNube.tieneInternet()) return;
+
+      // 3. 📅 REGLA: Al menos una vez cada 3 días
+      String? ultimaVezStr = prefs.getString('ultima_vez_promo_juego');
+      if (ultimaVezStr != null && ultimaVezStr.isNotEmpty) {
+        try {
+          DateTime ultimaVez = DateTime.parse(ultimaVezStr);
+          if (DateTime.now().difference(ultimaVez).inDays < 3) {
+            return; // Aún no han pasado 3 días
+          }
+        } catch (_) {}
+      }
+
+      // Guardamos la fecha de hoy para contar los próximos 3 días
+      await prefs.setString(
+        'ultima_vez_promo_juego',
+        DateTime.now().toIso8601String(),
+      );
+
+      // Esperamos 2.5 segundos para que la pantalla de inicio cargue tranquila
+      await Future.delayed(const Duration(milliseconds: 2500));
+      if (!mounted) return;
+
+      showDialog(
+        context: context,
+        barrierDismissible: true,
+        builder: (ctx) => const _DialogoPromocionJuego(),
+      );
+    } catch (e) {
+      debugPrint("Error al verificar promo juego: $e");
+    }
+  }
+
   Future<void> _verificarReembolsosEnSilencio() async {
     final user = FirebaseAuth.instance.currentUser;
     if (user == null) return;
@@ -2366,4 +2413,290 @@ class FondoMovimientoPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(FondoMovimientoPainter old) => true;
+}
+
+// ============================================================
+// MODAL DE PROMOCIÓN: RACING POWER (CON ASSETS LOCALES)
+// ============================================================
+class _DialogoPromocionJuego extends StatefulWidget {
+  const _DialogoPromocionJuego();
+
+  @override
+  State<_DialogoPromocionJuego> createState() => _DialogoPromocionJuegoState();
+}
+
+class _DialogoPromocionJuegoState extends State<_DialogoPromocionJuego> {
+  final PageController _pageController = PageController();
+  int _paginaActual = 0;
+  Timer? _timerAutoPass;
+
+  // 🔥 Rutas de tus imágenes locales en assets
+  final List<String> _imagenesJuego = [
+    'assets/juego/logo.png',
+    'assets/juego/captura1.png',
+    'assets/juego/captura2.png',
+  ];
+
+  @override
+  void initState() {
+    super.initState();
+    // ⏳ Pasa las imágenes automáticamente cada 3 segundos
+    _timerAutoPass = Timer.periodic(const Duration(seconds: 3), (_) {
+      if (_pageController.hasClients) {
+        int siguiente = (_paginaActual + 1) % _imagenesJuego.length;
+        _pageController.animateToPage(
+          siguiente,
+          duration: const Duration(milliseconds: 500),
+          curve: Curves.easeInOut,
+        );
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _timerAutoPass?.cancel();
+    _pageController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _abrirJuegoEnPlayStore() async {
+    const String url =
+        'https://play.google.com/store/apps/details?id=com.andres074.racingpower';
+    final Uri uri = Uri.parse(url);
+    if (await canLaunchUrl(uri)) {
+      await launchUrl(uri, mode: LaunchMode.externalApplication);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Dialog(
+      backgroundColor: const Color(0xFF0D1B2A),
+      insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(24),
+        side: const BorderSide(color: Colors.orangeAccent, width: 1.5),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 420),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              // 1. CABECERA CON BOTÓN CERRAR
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 14, 8, 8),
+                child: Row(
+                  children: [
+                    const Icon(
+                      Icons.sports_esports_rounded,
+                      color: Colors.orangeAccent,
+                      size: 24,
+                    ),
+                    const SizedBox(width: 8),
+                    const Expanded(
+                      child: Text(
+                        "¡NUEVO JUEGO DISPONIBLE!",
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w900,
+                          letterSpacing: 0.8,
+                        ),
+                      ),
+                    ),
+                    IconButton(
+                      icon: const Icon(
+                        Icons.close_rounded,
+                        color: Colors.white54,
+                        size: 22,
+                      ),
+                      onPressed: () => Navigator.pop(context),
+                    ),
+                  ],
+                ),
+              ),
+
+              // 2. CARRUSEL CON IMÁGENES LOCALES
+              Stack(
+                alignment: Alignment.center,
+                children: [
+                  SizedBox(
+                    height: 220,
+                    width: double.infinity,
+                    child: PageView.builder(
+                      controller: _pageController,
+                      itemCount: _imagenesJuego.length,
+                      onPageChanged: (idx) =>
+                          setState(() => _paginaActual = idx),
+                      itemBuilder: (context, index) {
+                        return Container(
+                          color: index == 0 ? Colors.black : Colors.transparent,
+                          child: Image.asset(
+                            _imagenesJuego[index],
+                            fit: index == 0 ? BoxFit.contain : BoxFit.cover,
+                            errorBuilder: (_, __, ___) => Container(
+                              color: Colors.black26,
+                              child: const Center(
+                                child: Icon(
+                                  Icons.directions_car_filled_rounded,
+                                  color: Colors.orangeAccent,
+                                  size: 50,
+                                ),
+                              ),
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+
+                  // Flecha Izquierda
+                  Positioned(
+                    left: 6,
+                    child: InkWell(
+                      onTap: () {
+                        int prev =
+                            (_paginaActual - 1 + _imagenesJuego.length) %
+                            _imagenesJuego.length;
+                        _pageController.animateToPage(
+                          prev,
+                          duration: const Duration(milliseconds: 300),
+                          curve: Curves.easeInOut,
+                        );
+                      },
+                      child: Container(
+                        padding: const EdgeInsets.all(6),
+                        decoration: const BoxDecoration(
+                          color: Colors.black54,
+                          shape: BoxShape.circle,
+                        ),
+                        child: const Icon(
+                          Icons.chevron_left_rounded,
+                          color: Colors.white,
+                          size: 24,
+                        ),
+                      ),
+                    ),
+                  ),
+
+                  // Flecha Derecha
+                  Positioned(
+                    right: 6,
+                    child: InkWell(
+                      onTap: () {
+                        int next = (_paginaActual + 1) % _imagenesJuego.length;
+                        _pageController.animateToPage(
+                          next,
+                          duration: const Duration(milliseconds: 300),
+                          curve: Curves.easeInOut,
+                        );
+                      },
+                      child: Container(
+                        padding: const EdgeInsets.all(6),
+                        decoration: const BoxDecoration(
+                          color: Colors.black54,
+                          shape: BoxShape.circle,
+                        ),
+                        child: const Icon(
+                          Icons.chevron_right_rounded,
+                          color: Colors.white,
+                          size: 24,
+                        ),
+                      ),
+                    ),
+                  ),
+
+                  // Indicadores de puntos (Dots)
+                  Positioned(
+                    bottom: 8,
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: List.generate(_imagenesJuego.length, (i) {
+                        bool sel = _paginaActual == i;
+                        return AnimatedContainer(
+                          duration: const Duration(milliseconds: 200),
+                          margin: const EdgeInsets.symmetric(horizontal: 3),
+                          width: sel ? 16 : 6,
+                          height: 6,
+                          decoration: BoxDecoration(
+                            color: sel ? Colors.orangeAccent : Colors.white38,
+                            borderRadius: BorderRadius.circular(3),
+                          ),
+                        );
+                      }),
+                    ),
+                  ),
+                ],
+              ),
+
+              // 3. TEXTOS Y DESCRIPCIÓN
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
+                child: Column(
+                  children: [
+                    const Text(
+                      "Si te gusta BOXI, ¡prueba mi nuevo juego!",
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontWeight: FontWeight.w900,
+                        fontSize: 16,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    const Text(
+                      "🏎️ Siente la adrenalina en Racing Power: carreras extremas, máxima velocidad y pistas desafiantes. ¡Disponible gratis en Google Play!",
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        color: Colors.white70,
+                        fontSize: 12,
+                        height: 1.3,
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+
+                    // 4. BOTÓN DESCARGAR EN PLAY STORE
+                    ElevatedButton.icon(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: Colors.orangeAccent,
+                        foregroundColor: Colors.black,
+                        minimumSize: const Size(double.infinity, 46),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                        elevation: 4,
+                      ),
+                      onPressed: () {
+                        Navigator.pop(context);
+                        _abrirJuegoEnPlayStore();
+                      },
+                      icon: const Icon(Icons.download_rounded, size: 20),
+                      label: const Text(
+                        "PROBAR EN PLAY STORE",
+                        style: TextStyle(
+                          fontWeight: FontWeight.w900,
+                          fontSize: 13,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    TextButton(
+                      onPressed: () => Navigator.pop(context),
+                      child: const Text(
+                        "Más tarde",
+                        style: TextStyle(color: Colors.white38, fontSize: 11),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }

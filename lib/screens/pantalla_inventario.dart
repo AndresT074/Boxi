@@ -1623,13 +1623,7 @@ class _PantallaFormularioProductoState
       }
 
       if (mounted) {
-        if (widget.producto == null && !esPremium) {
-          ServicioAnuncios.mostrarAnuncioIntersticial(() {
-            if (mounted) Navigator.pop(context);
-          });
-        } else {
-          Navigator.pop(context);
-        }
+        Navigator.pop(context);
       }
     } catch (e) {
       setState(() => _estaGuardando = false);

@@ -28,11 +28,41 @@ class PantallaFidelidad extends StatefulWidget {
   @override
   State<PantallaFidelidad> createState() => _PantallaFidelidadState();
 }
+String construirTextoCondicionTarjeta({
+  required int meta,
+  required double montoMinimo,
+  required String premio,
+  String? productosAplicablesJson,
+  Map<int, String>? mapaNombresProductos,
+}) {
+  String textoMonto = montoMinimo > 0
+      ? " de \$${montoMinimo.toInt()} o más"
+      : "";
+  String condicionProductos = "";
 
+  if (productosAplicablesJson != null &&
+      productosAplicablesJson.isNotEmpty &&
+      productosAplicablesJson != '[]' &&
+      productosAplicablesJson != 'null') {
+    try {
+      List<dynamic> ids = jsonDecode(productosAplicablesJson);
+      if (ids.length == 1 &&
+          mapaNombresProductos != null &&
+          mapaNombresProductos.containsKey(ids.first)) {
+        condicionProductos = " de ${mapaNombresProductos[ids.first]}";
+      } else if (ids.isNotEmpty) {
+        condicionProductos = " de (${ids.length}) productos específicos";
+      }
+    } catch (_) {}
+  }
+
+  return "Por $meta compras$condicionProductos$textoMonto obtienes $premio";
+}
 class _PantallaFidelidadState extends State<PantallaFidelidad> {
   bool _esPremium = false;
   List<Map<String, dynamic>> _misTarjetasComoVendedor = [];
   List<Map<String, dynamic>> _misTarjetasComoCliente = [];
+  Map<int, String> _mapaNombresProductos = {};
   String _nombreNegocio = "MI NEGOCIO";
   String _logoPath = "";
   bool _cargandoDatos = true;
@@ -121,9 +151,21 @@ class _PantallaFidelidadState extends State<PantallaFidelidad> {
     String nombreNeg = prefs.getString('nombre_negocio') ?? "MI NEGOCIO";
     String logoP = prefs.getString('logo_path') ?? "";
     _localBoxiPathGlobal = prefs.getString('local_boxi_path') ?? "/storage/emulated/0/Pictures/Boxi";
-    final tarjetasRes = await db.query('tarjetas_fidelidad', orderBy: 'id DESC');
+    final tarjetasRes = await db.query(
+      'tarjetas_fidelidad',
+      orderBy: 'id DESC',
+    );
     final puntosLocal = await db.query('puntos_clientes');
     final clientesLocal = await db.query('clientes');
+    final productosLocal = await db.query(
+      'productos',
+      columns: ['id', 'nombre'],
+    );
+
+    Map<int, String> mapaProds = {};
+    for (var p in productosLocal) {
+      mapaProds[p['id'] as int] = p['nombre']?.toString() ?? 'Producto';
+    }
 
     Map<int, String> mapaClientesNombre = {};
     for (var c in clientesLocal) {
@@ -229,6 +271,7 @@ class _PantallaFidelidadState extends State<PantallaFidelidad> {
         _esPremium = prefs.getBool('es_premium') ?? false;
         _nombreNegocio = nombreNeg;
         _logoPath = logoP;
+        _mapaNombresProductos = mapaProds;
         _misTarjetasComoVendedor = List<Map<String, dynamic>>.from(tarjetasRes);
         _misTarjetasComoCliente = acumuladasCache;
         _invitacionesPendientes = pendientesCloud; // 👈 Guarda las invitaciones
@@ -257,16 +300,41 @@ class _PantallaFidelidadState extends State<PantallaFidelidad> {
           int tId = int.tryParse(doc.id) ?? int.tryParse(cData['tarjetaId']?.toString() ?? '0') ?? 0;
 
           if (tId > 0) {
-            String fotoNubeBD = cData['fotoPath']?.toString() ?? cData['foto_path']?.toString() ?? '';
+            String fotoNubeBD =
+                cData['fotoPath']?.toString() ??
+                cData['foto_path']?.toString() ??
+                '';
+            String prodsNube =
+                cData['productosAplicables']?.toString() ??
+                cData['productos_aplicables']?.toString() ??
+                '';
+
+            // 🔥 Si la nube no tiene productos pero localmente ya los tenías guardados, no los borres
+            if (prodsNube.isEmpty) {
+              final localExistente = await db.query(
+                'tarjetas_fidelidad',
+                columns: ['productos_aplicables'],
+                where: 'id = ?',
+                whereArgs: [tId],
+              );
+              if (localExistente.isNotEmpty &&
+                  localExistente.first['productos_aplicables'] != null) {
+                prodsNube = localExistente.first['productos_aplicables']
+                    .toString();
+              }
+            }
 
             await db.insert('tarjetas_fidelidad', {
               'id': tId,
               'titulo': cData['titulo'] ?? 'Tarjeta',
               'meta_compras': ((cData['metaCompras'] ?? 10) as num).toInt(),
-              'premio_descripcion': cData['premioDesc'] ?? cData['titulo'] ?? '',
+              'premio_descripcion':
+                  cData['premioDesc'] ?? cData['titulo'] ?? '',
               'monto_minimo': ((cData['montoMinimo'] ?? 0) as num).toDouble(),
               'foto_path': fotoNubeBD,
               'activa': ((cData['activa'] ?? 1) as num).toInt(),
+              'productos_aplicables':
+                  prodsNube, // 🔥 CONSERVA TUS PRODUCTOS SELECCIONADOS
               'ultima_modificacion': DateTime.now().toIso8601String(),
             }, conflictAlgorithm: ConflictAlgorithm.replace);
 
@@ -1341,6 +1409,22 @@ class _PantallaFidelidadState extends State<PantallaFidelidad> {
     final montoCtrl = TextEditingController(text: tarjetaAEditar != null && tarjetaAEditar['monto_minimo'] != null && (tarjetaAEditar['monto_minimo'] as num) > 0 ? (tarjetaAEditar['monto_minimo'] as num).toInt().toString() : "");
     String fotoTarjetaPath = tarjetaAEditar != null ? (tarjetaAEditar['foto_path']?.toString() ?? tarjetaAEditar['fotoPath']?.toString() ?? '') : '';
 
+    // 🛍️ Variables de alcance: Todos vs Productos Específicos
+    String tipoAlcance = (tarjetaAEditar != null && 
+        tarjetaAEditar['productos_aplicables'] != null && 
+        tarjetaAEditar['productos_aplicables'].toString().isNotEmpty && 
+        tarjetaAEditar['productos_aplicables'].toString() != '[]' &&
+        tarjetaAEditar['productos_aplicables'].toString() != 'null')
+        ? 'especificos'
+        : 'todos';
+
+    List<int> productosSeleccionados = [];
+    if (tipoAlcance == 'especificos') {
+      try {
+        productosSeleccionados = List<int>.from(jsonDecode(tarjetaAEditar!['productos_aplicables'].toString()));
+      } catch (_) {}
+    }
+
     final bool isOscuro = Theme.of(context).brightness == Brightness.dark;
 
     showDialog(
@@ -1350,7 +1434,6 @@ class _PantallaFidelidadState extends State<PantallaFidelidad> {
           String premioText = premioCtrl.text.trim().isEmpty ? "tu premio" : premioCtrl.text.trim();
           int metaVal = int.tryParse(metaCtrl.text.trim()) ?? 10;
           double montoVal = double.tryParse(montoCtrl.text.trim()) ?? 0;
-          String previewMonto = montoVal > 0 ? " de \$${montoVal.toInt()} o más" : "";
 
           bool esPersonalizado = !['5', '8', '10', '12', '15'].contains(metaCtrl.text.trim());
 
@@ -1595,25 +1678,332 @@ class _PantallaFidelidadState extends State<PantallaFidelidad> {
                           const SizedBox(height: 16),
 
                           // 3. MONTO MÍNIMO POR COMPRA (Texto plano corto)
-                          Text("MONTO MÍNIMO POR COMPRA (OPCIONAL)", style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: isOscuro ? Colors.cyanAccent : const Color(0xFF0D47A1), letterSpacing: 0.5)),
+                          Text(
+                            "MONTO MÍNIMO POR COMPRA (OPCIONAL)",
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.bold,
+                              color: isOscuro
+                                  ? Colors.cyanAccent
+                                  : const Color(0xFF0D47A1),
+                              letterSpacing: 0.5,
+                            ),
+                          ),
                           const SizedBox(height: 6),
                           TextField(
                             controller: montoCtrl,
                             keyboardType: TextInputType.number,
                             onChanged: (v) => setModalState(() {}),
-                            style: TextStyle(color: isOscuro ? Colors.white : Colors.black87, fontWeight: FontWeight.bold, fontSize: 14),
+                            style: TextStyle(
+                              color: isOscuro ? Colors.white : Colors.black87,
+                              fontWeight: FontWeight.bold,
+                              fontSize: 14,
+                            ),
                             decoration: InputDecoration(
                               hintText: "Ej: 20000",
-                              hintStyle: TextStyle(color: Colors.grey.shade400, fontWeight: FontWeight.normal),
+                              hintStyle: TextStyle(
+                                color: Colors.grey.shade400,
+                                fontWeight: FontWeight.normal,
+                              ),
                               prefixText: "\$ ",
-                              prefixStyle: TextStyle(fontWeight: FontWeight.w900, fontSize: 15, color: isOscuro ? Colors.white : Colors.black87),
-                              prefixIcon: Icon(Icons.monetization_on_outlined, color: isOscuro ? Colors.cyanAccent : const Color(0xFF0D47A1)),
+                              prefixStyle: TextStyle(
+                                fontWeight: FontWeight.w900,
+                                fontSize: 15,
+                                color: isOscuro ? Colors.white : Colors.black87,
+                              ),
+                              prefixIcon: Icon(
+                                Icons.monetization_on_outlined,
+                                color: isOscuro
+                                    ? Colors.cyanAccent
+                                    : const Color(0xFF0D47A1),
+                              ),
                               filled: true,
-                              fillColor: isOscuro ? Colors.white.withOpacity(0.05) : Colors.grey.shade100,
-                              border: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: BorderSide.none),
-                              focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: BorderSide(color: isOscuro ? Colors.cyanAccent : const Color(0xFF0D47A1), width: 2)),
-                              contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+                              fillColor: isOscuro
+                                  ? Colors.white.withOpacity(0.05)
+                                  : Colors.grey.shade100,
+                              border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(16),
+                                borderSide: BorderSide.none,
+                              ),
+                              focusedBorder: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(16),
+                                borderSide: BorderSide(
+                                  color: isOscuro
+                                      ? Colors.cyanAccent
+                                      : const Color(0xFF0D47A1),
+                                  width: 2,
+                                ),
+                              ),
+                              contentPadding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 12,
+                              ),
                             ),
+                          ),
+
+                          const SizedBox(height: 18),
+
+                          // 🛍️ SELECTOR DE ALCANCE: TODOS VS ESPECÍFICOS
+                          Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                "PRODUCTOS EN LOS QUE APLICA",
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.bold,
+                                  color: isOscuro
+                                      ? Colors.cyanAccent
+                                      : const Color(0xFF0D47A1),
+                                  letterSpacing: 0.5,
+                                ),
+                              ),
+                              const SizedBox(height: 8),
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: ChoiceChip(
+                                      label: const Center(
+                                        child: Text(
+                                          "Todos",
+                                          style: TextStyle(
+                                            fontWeight: FontWeight.bold,
+                                          ),
+                                        ),
+                                      ),
+                                      selected: tipoAlcance == 'todos',
+                                      selectedColor: isOscuro
+                                          ? Colors.cyanAccent.withOpacity(0.2)
+                                          : Colors.blue.shade100,
+                                      onSelected: (v) {
+                                        if (v)
+                                          setModalState(
+                                            () => tipoAlcance = 'todos',
+                                          );
+                                      },
+                                    ),
+                                  ),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: ChoiceChip(
+                                      label: const Center(
+                                        child: Text(
+                                          "Específicos",
+                                          style: TextStyle(
+                                            fontWeight: FontWeight.bold,
+                                          ),
+                                        ),
+                                      ),
+                                      selected: tipoAlcance == 'especificos',
+                                      selectedColor: Colors.purpleAccent
+                                          .withOpacity(0.25),
+                                      onSelected: (v) {
+                                        if (v)
+                                          setModalState(
+                                            () => tipoAlcance = 'especificos',
+                                          );
+                                      },
+                                    ),
+                                  ),
+                                ],
+                              ),
+
+                              if (tipoAlcance == 'especificos') ...[
+                                const SizedBox(height: 10),
+                                OutlinedButton.icon(
+                                  style: OutlinedButton.styleFrom(
+                                    minimumSize: const Size(
+                                      double.infinity,
+                                      44,
+                                    ),
+                                    side: BorderSide(
+                                      color: isOscuro
+                                          ? Colors.purpleAccent
+                                          : Colors.purple,
+                                    ),
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(12),
+                                    ),
+                                  ),
+                                  icon: const Icon(
+                                    Icons.playlist_add_check_rounded,
+                                    color: Colors.purpleAccent,
+                                    size: 20,
+                                  ),
+                                  label: Text(
+                                    productosSeleccionados.isEmpty
+                                        ? "Seleccionar productos *"
+                                        : "${productosSeleccionados.length} productos seleccionados",
+                                    style: TextStyle(
+                                      color: isOscuro
+                                          ? Colors.white
+                                          : Colors.purple,
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 12,
+                                    ),
+                                  ),
+                                  onPressed: () async {
+                                    final db = await DBHelper.instance.database;
+                                    final todosLosProds = await db.query(
+                                      'productos',
+                                      where: 'activo = 1',
+                                      orderBy: 'nombre ASC',
+                                    );
+
+                                    if (!context.mounted) return;
+
+                                    List<int> tempSeleccionados = List.from(
+                                      productosSeleccionados,
+                                    );
+                                    String busquedaFiltro = "";
+
+                                    await showDialog(
+                                      context: context,
+                                      builder: (ctx) => StatefulBuilder(
+                                        builder: (ctx, setStProds) {
+                                          final filtrados = todosLosProds
+                                              .where(
+                                                (p) => p['nombre']
+                                                    .toString()
+                                                    .toLowerCase()
+                                                    .contains(
+                                                      busquedaFiltro
+                                                          .toLowerCase(),
+                                                    ),
+                                              )
+                                              .toList();
+
+                                          return AlertDialog(
+                                            backgroundColor: Theme.of(
+                                              context,
+                                            ).cardColor,
+                                            shape: RoundedRectangleBorder(
+                                              borderRadius:
+                                                  BorderRadius.circular(20),
+                                            ),
+                                            title: const Text(
+                                              "Seleccionar Productos",
+                                              style: TextStyle(
+                                                fontWeight: FontWeight.bold,
+                                                fontSize: 16,
+                                              ),
+                                            ),
+                                            content: SizedBox(
+                                              width: double.maxFinite,
+                                              height: 380,
+                                              child: Column(
+                                                children: [
+                                                  TextField(
+                                                    style: TextStyle(
+                                                      color: isOscuro
+                                                          ? Colors.white
+                                                          : Colors.black,
+                                                    ),
+                                                    decoration: const InputDecoration(
+                                                      hintText:
+                                                          "Buscar producto...",
+                                                      prefixIcon: Icon(
+                                                        Icons.search,
+                                                      ),
+                                                      isDense: true,
+                                                      border:
+                                                          OutlineInputBorder(),
+                                                    ),
+                                                    onChanged: (v) =>
+                                                        setStProds(
+                                                          () => busquedaFiltro =
+                                                              v,
+                                                        ),
+                                                  ),
+                                                  const SizedBox(height: 10),
+                                                  Expanded(
+                                                    child: ListView.builder(
+                                                      itemCount:
+                                                          filtrados.length,
+                                                      itemBuilder: (c, idx) {
+                                                        final prod =
+                                                            filtrados[idx];
+                                                        final int pId =
+                                                            prod['id'] as int;
+                                                        final bool marcado =
+                                                            tempSeleccionados
+                                                                .contains(pId);
+
+                                                        return CheckboxListTile(
+                                                          dense: true,
+                                                          title: Text(
+                                                            prod['nombre']
+                                                                .toString(),
+                                                            style:
+                                                                const TextStyle(
+                                                                  fontWeight:
+                                                                      FontWeight
+                                                                          .bold,
+                                                                ),
+                                                          ),
+                                                          subtitle: Text(
+                                                            "\$${(prod['precio_venta'] as num).toStringAsFixed(0)}",
+                                                          ),
+                                                          value: marcado,
+                                                          activeColor: Colors
+                                                              .purpleAccent,
+                                                          onChanged: (val) {
+                                                            setStProds(() {
+                                                              if (val == true) {
+                                                                tempSeleccionados
+                                                                    .add(pId);
+                                                              } else {
+                                                                tempSeleccionados
+                                                                    .remove(
+                                                                      pId,
+                                                                    );
+                                                              }
+                                                            });
+                                                          },
+                                                        );
+                                                      },
+                                                    ),
+                                                  ),
+                                                ],
+                                              ),
+                                            ),
+                                            actions: [
+                                              TextButton(
+                                                onPressed: () =>
+                                                    Navigator.pop(ctx),
+                                                child: const Text("CANCELAR"),
+                                              ),
+                                              ElevatedButton(
+                                                style: ElevatedButton.styleFrom(
+                                                  backgroundColor:
+                                                      Colors.purpleAccent,
+                                                ),
+                                                onPressed: () {
+                                                  Navigator.pop(ctx);
+                                                  setModalState(() {
+                                                    productosSeleccionados =
+                                                        List.from(
+                                                          tempSeleccionados,
+                                                        );
+                                                  });
+                                                },
+                                                child: const Text(
+                                                  "GUARDAR",
+                                                  style: TextStyle(
+                                                    color: Colors.white,
+                                                    fontWeight: FontWeight.bold,
+                                                  ),
+                                                ),
+                                              ),
+                                            ],
+                                          );
+                                        },
+                                      ),
+                                    );
+                                  },
+                                ),
+                              ],
+                            ],
                           ),
 
                           const SizedBox(height: 18),
@@ -1622,27 +2012,71 @@ class _PantallaFidelidadState extends State<PantallaFidelidad> {
                           Container(
                             padding: const EdgeInsets.all(12),
                             decoration: BoxDecoration(
-                              color: isOscuro ? Colors.cyanAccent.withOpacity(0.1) : Colors.blue.shade50,
+                              color: isOscuro
+                                  ? Colors.cyanAccent.withOpacity(0.1)
+                                  : Colors.blue.shade50,
                               borderRadius: BorderRadius.circular(14),
-                              border: Border.all(color: isOscuro ? Colors.cyanAccent.withOpacity(0.3) : Colors.blue.shade200),
+                              border: Border.all(
+                                color: isOscuro
+                                    ? Colors.cyanAccent.withOpacity(0.3)
+                                    : Colors.blue.shade200,
+                              ),
                             ),
                             child: Row(
                               children: [
-                                Icon(Icons.remove_red_eye_rounded, color: isOscuro ? Colors.cyanAccent : const Color(0xFF0D47A1), size: 20),
+                                Icon(
+                                  Icons.remove_red_eye_rounded,
+                                  color: isOscuro
+                                      ? Colors.cyanAccent
+                                      : const Color(0xFF0D47A1),
+                                  size: 20,
+                                ),
                                 const SizedBox(width: 10),
                                 Expanded(
                                   child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
                                     children: [
-                                      const Text("Vista previa para el cliente:", style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Colors.grey)),
-                                      const SizedBox(height: 2),
-                                      Text(
-                                        "\"Por $metaVal compras$previewMonto obtienes $premioText\"",
+                                      const Text(
+                                        "Vista previa para el cliente:",
                                         style: TextStyle(
-                                          fontSize: 12,
-                                          fontWeight: FontWeight.w900,
-                                          color: isOscuro ? Colors.white : const Color(0xFF0D47A1),
+                                          fontSize: 10,
+                                          fontWeight: FontWeight.bold,
+                                          color: Colors.grey,
                                         ),
+                                      ),
+                                      const SizedBox(height: 2),
+                                      Builder(
+                                        builder: (context) {
+                                          String prodsJson =
+                                              (tipoAlcance == 'especificos' &&
+                                                  productosSeleccionados
+                                                      .isNotEmpty)
+                                              ? jsonEncode(
+                                                  productosSeleccionados,
+                                                )
+                                              : '';
+                                          String textoVista =
+                                              construirTextoCondicionTarjeta(
+                                                meta: metaVal,
+                                                montoMinimo: montoVal,
+                                                premio: premioText,
+                                                productosAplicablesJson:
+                                                    prodsJson,
+                                                mapaNombresProductos:
+                                                    _mapaNombresProductos,
+                                              );
+                                          return Text(
+                                            "\"$textoVista\"",
+                                            style: TextStyle(
+                                              fontSize: 12,
+                                              fontWeight: FontWeight.w900,
+                                              color: isOscuro
+                                                  ? Colors.white
+                                                  : const Color(0xFF0D47A1),
+                                            ),
+                                          );
+                                        },
                                       ),
                                     ],
                                   ),
@@ -1690,6 +2124,20 @@ class _PantallaFidelidadState extends State<PantallaFidelidad> {
                                       return;
                                     }
 
+                                    if (tipoAlcance == 'especificos' && productosSeleccionados.isEmpty) {
+                                      ScaffoldMessenger.of(context).showSnackBar(
+                                        const SnackBar(
+                                          content: Text("⚠️ Debes seleccionar al menos un producto específico"),
+                                          backgroundColor: Colors.orange,
+                                        ),
+                                      );
+                                      return;
+                                    }
+
+                                    String prodsAplicablesJson = (tipoAlcance == 'especificos' && productosSeleccionados.isNotEmpty)
+                                        ? jsonEncode(productosSeleccionados)
+                                        : '';
+
                                     Navigator.pop(ctx);
 
                                     // ⚡ 1. ACTUALIZAR BASE DE DATOS LOCAL
@@ -1701,6 +2149,7 @@ class _PantallaFidelidadState extends State<PantallaFidelidad> {
                                       'monto_minimo': montoMin,
                                       'foto_path': fotoTarjetaPath,
                                       'activa': tarjetaAEditar != null ? tarjetaAEditar['activa'] : 1,
+                                      'productos_aplicables': prodsAplicablesJson,
                                       'ultima_modificacion': DateTime.now().toIso8601String(),
                                     };
 
@@ -1716,8 +2165,10 @@ class _PantallaFidelidadState extends State<PantallaFidelidad> {
                                     }
 
                                     // ⚡ 2. ACTUALIZAR DOCUMENTO DE VENDEDOR EN LA NUBE PARA QUE NO SOBRESCRIBA LA META
-                                    final user = FirebaseAuth.instance.currentUser;
-                                    if (user != null && await ServicioNube.tieneInternet()) {
+                                    final user =
+                                        FirebaseAuth.instance.currentUser;
+                                    if (user != null &&
+                                        await ServicioNube.tieneInternet()) {
                                       try {
                                         await FirebaseFirestore.instance
                                             .collection('usuarios')
@@ -1725,16 +2176,22 @@ class _PantallaFidelidadState extends State<PantallaFidelidad> {
                                             .collection('mis_tarjetas_creadas')
                                             .doc(idTarjetaInsertada.toString())
                                             .set({
-                                          'tarjetaId': idTarjetaInsertada.toString(),
-                                          'titulo': premio,
-                                          'metaCompras': meta,
-                                          'premioDesc': premio,
-                                          'montoMinimo': montoMin,
-                                          'fotoPath': fotoTarjetaPath,
-                                          'logoPath': _logoPath,
-                                          'activa': tarjetaAEditar != null ? tarjetaAEditar['activa'] : 1,
-                                          'ultimaModificacion': FieldValue.serverTimestamp(),
-                                        }, SetOptions(merge: true));
+                                              'tarjetaId': idTarjetaInsertada
+                                                  .toString(),
+                                              'titulo': premio,
+                                              'metaCompras': meta,
+                                              'premioDesc': premio,
+                                              'montoMinimo': montoMin,
+                                              'fotoPath': fotoTarjetaPath,
+                                              'logoPath': _logoPath,
+                                              'activa': tarjetaAEditar != null
+                                                  ? tarjetaAEditar['activa']
+                                                  : 1,
+                                              'productosAplicables':
+                                                  prodsAplicablesJson, // 🔥 GUARDA LOS PRODUCTOS EN LA NUBE
+                                              'ultimaModificacion':
+                                                  FieldValue.serverTimestamp(),
+                                            }, SetOptions(merge: true));
                                       } catch (e) {
                                         debugPrint("Error actualizando tarjeta vendedor en nube: $e");
                                       }
@@ -2884,16 +3341,28 @@ final user = FirebaseAuth.instance.currentUser;
               icon: const Icon(Icons.send_rounded, size: 18),
               label: const Text("Enviar por WhatsApp", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
               onPressed: () async {
-                String textoMonto = "";
-                if (montoMinimo > 0) {
-                  String mFormateado = montoMinimo == montoMinimo.roundToDouble() 
-                      ? montoMinimo.toInt().toString() 
-                      : montoMinimo.toStringAsFixed(0);
-                  textoMonto = " de *\$$mFormateado* o más";
-                }
+                // 🔎 Obtener productos aplicables desde la base de datos local para el mensaje
+                final dbMsg = await DBHelper.instance.database;
+                final tRes = await dbMsg.query(
+                  'tarjetas_fidelidad',
+                  where: 'titulo = ? OR premio_descripcion = ?',
+                  whereArgs: [tarjetaTitulo, tarjetaTitulo],
+                  limit: 1,
+                );
+                String prodsJson = tRes.isNotEmpty
+                    ? (tRes.first['productos_aplicables']?.toString() ?? '')
+                    : '';
 
-                String premioTxt = premioDesc.isNotEmpty ? premioDesc : tarjetaTitulo;
-                String mensaje = "¡Hola *$nombreCliente*! 🎁 *$_nombreNegocio* te obsequió *1 punto* para tu tarjeta de regalo *$tarjetaTitulo*.\n\nPor *$metaCompras* compras$textoMonto obtienes *$premioTxt*.\n\n*Al completar $metaCompras puntos llevas el premio, reclama tu punto ingresando a este enlace:*\n$enlaceUnico";
+                String textoCondicionMsg = construirTextoCondicionTarjeta(
+                  meta: metaCompras,
+                  montoMinimo: montoMinimo,
+                  premio: premioDesc.isNotEmpty ? premioDesc : tarjetaTitulo,
+                  productosAplicablesJson: prodsJson,
+                  mapaNombresProductos: _mapaNombresProductos,
+                );
+
+                String mensaje =
+                    "¡Hola *$nombreCliente*! 🎁 *$_nombreNegocio* te obsequió *1 punto* para tu tarjeta de regalo *$tarjetaTitulo*.\n\n*$textoCondicionMsg*.\n\n*Al completar $metaCompras puntos llevas el premio, reclama tu punto ingresando a este enlace:*\n$enlaceUnico";
                 String numClean = telefono.replaceAll(RegExp(r'\D'), '');
 
                 if (numClean.length == 10) numClean = "57$numClean";
@@ -3716,17 +4185,44 @@ final user = FirebaseAuth.instance.currentUser;
                                       const SizedBox(height: 3),
                                       Builder(
                                         builder: (context) {
-                                          double mMin = ((t['monto_minimo'] ?? 0) as num).toDouble();
-                                          String textoMonto = mMin > 0 ? " de \$${mMin.toInt()} o más" : "";
+                                          double mMin =
+                                              ((t['monto_minimo'] ?? 0) as num)
+                                                  .toDouble();
+                                          int metaT =
+                                              ((t['meta_compras'] ?? 10) as num)
+                                                  .toInt();
+                                          String premioT =
+                                              t['premio_descripcion'] ??
+                                              t['titulo'] ??
+                                              '';
+                                          String prodsJson =
+                                              t['productos_aplicables']
+                                                  ?.toString() ??
+                                              '';
+
+                                          String leyendaCondicion =
+                                              construirTextoCondicionTarjeta(
+                                                meta: metaT,
+                                                montoMinimo: mMin,
+                                                premio: premioT,
+                                                productosAplicablesJson:
+                                                    prodsJson,
+                                                mapaNombresProductos:
+                                                    _mapaNombresProductos,
+                                              );
+
                                           return Column(
-                                            crossAxisAlignment: CrossAxisAlignment.start,
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.start,
                                             children: [
                                               Text(
-                                                "Por ${t['meta_compras']} compras$textoMonto obtienes ${t['premio_descripcion'] ?? t['titulo']}",
+                                                leyendaCondicion,
                                                 style: TextStyle(
-                                                  fontSize: 12, 
-                                                  fontWeight: FontWeight.bold, 
-                                                  color: isOscuro ? Colors.cyanAccent : const Color(0xFF0D47A1),
+                                                  fontSize: 12,
+                                                  fontWeight: FontWeight.bold,
+                                                  color: isOscuro
+                                                      ? Colors.cyanAccent
+                                                      : const Color(0xFF0D47A1),
                                                   height: 1.25,
                                                 ),
                                               ),
@@ -3736,12 +4232,14 @@ final user = FirebaseAuth.instance.currentUser;
                                                 style: TextStyle(
                                                   fontSize: 11,
                                                   fontWeight: FontWeight.w800,
-                                                  color: isOscuro ? Colors.orangeAccent : Colors.orange.shade900,
+                                                  color: isOscuro
+                                                      ? Colors.orangeAccent
+                                                      : Colors.orange.shade900,
                                                 ),
                                               ),
                                             ],
                                           );
-                                        }
+                                        },
                                       ),
                                     ],
                                   ),

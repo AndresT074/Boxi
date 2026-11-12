@@ -293,6 +293,8 @@ class _PantallaGestionPedidosState extends State<PantallaGestionPedidos>
     with SingleTickerProviderStateMixin {
   List<Map<String, dynamic>> _pedidos = [];
   Map<int, bool> _pedidosBloqueados = {};
+  final Set<int> _pedidosEnProceso =
+      {}; // 🔥 Evita doble toque y duplicación de puntos
   bool _esPremium = false;
   String _estadoActual = 'Pendiente';
   final Map<int, bool> _logoToggle = {};
@@ -1225,88 +1227,136 @@ class _PantallaGestionPedidosState extends State<PantallaGestionPedidos>
   }
 
   Future<void> _cambiarEstado(int pedidoId, String nuevoEstado) async {
+    // 🛑 ESCUDO 1: Si ya se está procesando este pedido, ignorar toques dobles
+    if (_pedidosEnProceso.contains(pedidoId)) return;
+    _pedidosEnProceso.add(pedidoId);
+
     final db = await DBHelper.instance.database;
     _invalidarCache(pedidoId);
 
-    Future<void> ejecutar() async {
-      String? fechaPagoVal;
-      
-      if (nuevoEstado == 'Completado') {
-        final DateTime ahora = DateTime.now();
-        final String periodo = ahora.hour >= 12 ? 'PM' : 'AM';
-        final int hora12 = ahora.hour > 12 ? ahora.hour - 12 : (ahora.hour == 0 ? 12 : ahora.hour);
-        fechaPagoVal = "${ahora.year}-${ahora.month.toString().padLeft(2, '0')}-${ahora.day.toString().padLeft(2, '0')} $hora12:${ahora.minute.toString().padLeft(2, '0')} $periodo";
-      }
+    // 🛑 ESCUDO 2: Verificar si ya estaba completado para jamás volver a dar puntos
+    final pedCheck = await db.query(
+      'pedidos',
+      columns: ['estado'],
+      where: 'id = ?',
+      whereArgs: [pedidoId],
+    );
+    if (pedCheck.isNotEmpty &&
+        pedCheck.first['estado'] == 'Completado' &&
+        nuevoEstado == 'Completado') {
+      _pedidosEnProceso.remove(pedidoId);
+      return;
+    }
 
-      // 1. Actualizar Base de Datos Local
-      await db.update(
+    Future<void> ejecutar() async {
+      try {
+        String? fechaPagoVal;
+
+        if (nuevoEstado == 'Completado') {
+          final DateTime ahora = DateTime.now();
+          final String periodo = ahora.hour >= 12 ? 'PM' : 'AM';
+          final int hora12 = ahora.hour > 12
+              ? ahora.hour - 12
+              : (ahora.hour == 0 ? 12 : ahora.hour);
+          fechaPagoVal =
+              "${ahora.year}-${ahora.month.toString().padLeft(2, '0')}-${ahora.day.toString().padLeft(2, '0')} $hora12:${ahora.minute.toString().padLeft(2, '0')} $periodo";
+        }
+
+        // 🔥 PASO 1 VITAL: Actualizar inmediatamente en SQLite LOCAL para que NUNCA vuelva a quedar en Pendiente
+        await db.update(
           'pedidos',
           {
-            'estado': nuevoEstado, 
+            'estado': nuevoEstado,
             'ultima_modificacion': DateTime.now().toIso8601String(),
             if (fechaPagoVal != null) 'fecha_pago': fechaPagoVal,
           },
           where: 'id = ?',
-          whereArgs: [pedidoId]);
-
-      // 🔥 2. ACTUALIZAR EN LA NUBE INMEDIATAMENTE (ANTES DE ABRIR WHATSAPP)
-      if (_esPremium) {
-        try {
-          await ServicioNube.actualizarEstadoPedidoNube(pedidoId, nuevoEstado, fechaPago: fechaPagoVal);
-        } catch (e) {
-          debugPrint("Error al sincronizar estado offline: $e");
-        }
-      }
-
-      if (nuevoEstado == 'Cancelado') {
-        final detalles = await db.query('detalle_pedidos', where: 'pedido_id = ?', whereArgs: [pedidoId]);
-        for (var item in detalles) {
-          if (item['producto_id'] != null) {
-            await _modificarStockBD(item['producto_id'] as int, -(item['cantidad'] as int), item['nombre_snapshot']?.toString());
-          }
-        }
-      }
-
-      // 3. Refrescar listado en pantalla
-      await _cargar();
-
-      // 4. Mostrar pantalla de éxito y ESPERAR a que termine de cerrarse
-      await _mostrarPantallaExito(nuevoEstado);
-
-      // 🚀 Cambiar automáticamente a la pestaña del nuevo estado ('Entregado sin Pago', 'Completado' o 'Cancelado')
-      if (mounted) {
-        setState(() {
-          _estadoActual = nuevoEstado;
-        });
-      }
-
-      // 5. LUEGO de que la pantalla de éxito se cierra, otorgar punto y abrir la invitación de WhatsApp
-      if (nuevoEstado == 'Completado') {
-        final pedDoc = await db.query(
-          'pedidos',
-          columns: ['cliente_id', 'total_venta', 'cliente_nombre_snapshot'],
-          where: 'id = ?',
           whereArgs: [pedidoId],
         );
-        if (pedDoc.isNotEmpty) {
-          int clienteIdPedido =
-              (pedDoc.first['cliente_id'] as num?)?.toInt() ?? 0;
-          double totalVenta =
-              (pedDoc.first['total_venta'] as num?)?.toDouble() ?? 0.0;
-          String nombreSnap =
-              pedDoc.first['cliente_nombre_snapshot']?.toString() ?? 'Cliente';
 
-          await _otorgarPuntoFidelidadAutomatico(
-            clienteIdPedido,
-            totalVenta,
-            nombreSnap,
+        // Si se canceló, reponer inventario
+        if (nuevoEstado == 'Cancelado') {
+          final detalles = await db.query(
+            'detalle_pedidos',
+            where: 'pedido_id = ?',
+            whereArgs: [pedidoId],
           );
+          for (var item in detalles) {
+            if (item['producto_id'] != null) {
+              await _modificarStockBD(
+                item['producto_id'] as int,
+                -(item['cantidad'] as int),
+                item['nombre_snapshot']?.toString(),
+              );
+            }
+          }
         }
-      }
 
-      // 🔥 Refresca la pantalla inmediatamente tras otorgar el punto
-      if (mounted) {
-        await _cargar();
+        // 🔥 PASO 2 VITAL: Cambiar de pestaña y refrescar pantalla INMEDIATAMENTE
+        if (mounted) {
+          setState(() {
+            _estadoActual = nuevoEstado;
+          });
+          await _cargar();
+        }
+
+        // Pantalla de éxito visual
+        await _mostrarPantallaExito(nuevoEstado);
+
+        // 🔥 PASO 3: Subida a la nube en segundo plano (no bloquea la UI local)
+        if (_esPremium) {
+          ServicioNube.actualizarEstadoPedidoNube(
+            pedidoId,
+            nuevoEstado,
+            fechaPago: fechaPagoVal,
+          ).catchError((e) {
+            debugPrint("Error al sincronizar estado: $e");
+          });
+        }
+
+        // 🔥 PASO 4: Otorgar punto de fidelidad SOLO si es la primera vez que se completa
+        if (nuevoEstado == 'Completado') {
+          final prefs = await SharedPreferences.getInstance();
+          String clavePuntoDado = "punto_otorgado_pedido_$pedidoId";
+          bool yaSeDioPunto = prefs.getBool(clavePuntoDado) ?? false;
+
+          if (!yaSeDioPunto) {
+            // Marcar inmediatamente como entregado para evitar duplicados
+            await prefs.setBool(clavePuntoDado, true);
+
+            final pedDoc = await db.query(
+              'pedidos',
+              columns: ['cliente_id', 'total_venta', 'cliente_nombre_snapshot'],
+              where: 'id = ?',
+              whereArgs: [pedidoId],
+            );
+
+            if (pedDoc.isNotEmpty) {
+              int clienteIdPedido =
+                  (pedDoc.first['cliente_id'] as num?)?.toInt() ?? 0;
+              double totalVenta =
+                  (pedDoc.first['total_venta'] as num?)?.toDouble() ?? 0.0;
+              String nombreSnap =
+                  pedDoc.first['cliente_nombre_snapshot']?.toString() ??
+                  'Cliente';
+
+              await _otorgarPuntoFidelidadAutomatico(
+                clienteIdPedido,
+                totalVenta,
+                nombreSnap,
+                pedidoId: pedidoId, // 👈 Pasamos el ID del pedido
+              );
+            }
+          }
+        }
+
+        if (mounted) {
+          await _cargar();
+        }
+      } catch (e) {
+        debugPrint("Error en _cambiarEstado: $e");
+      } finally {
+        _pedidosEnProceso.remove(pedidoId);
       }
     }
 
@@ -1428,7 +1478,12 @@ class _PantallaGestionPedidosState extends State<PantallaGestionPedidos>
     }
   }
 
-  Future<void> _otorgarPuntoFidelidadAutomatico(int clienteId, double totalVentaPedido, String clienteNombreSnap) async {
+  Future<void> _otorgarPuntoFidelidadAutomatico(
+    int clienteId,
+    double totalVentaPedido,
+    String clienteNombreSnap, {
+    int? pedidoId,
+  }) async {
     try {
       final db = await DBHelper.instance.database;
       final prefs = await SharedPreferences.getInstance();
@@ -1472,12 +1527,79 @@ class _PantallaGestionPedidosState extends State<PantallaGestionPedidos>
         int tarjetaId = tarjeta['id'] as int;
         String tarjetaIdStr = tarjetaId.toString();
         String tituloTarjeta = tarjeta['titulo'].toString();
-        String premioDesc = tarjeta['premio_descripcion']?.toString() ?? "Premio especial";
+        String premioDesc =
+            tarjeta['premio_descripcion']?.toString() ?? "Premio especial";
         int meta = tarjeta['meta_compras'] as int;
-        double montoMinimo = (tarjeta['monto_minimo'] as num?)?.toDouble() ?? 0.0;
+        double montoMinimo =
+            (tarjeta['monto_minimo'] as num?)?.toDouble() ?? 0.0;
+
+        // 🔎 Construir texto de condición específico o general
+        String prodsAplicablesStr =
+            tarjeta['productos_aplicables']?.toString() ?? '';
+        String textoCondicionPedido = "Por $meta compras obtienes $premioDesc";
+
+        if (montoMinimo > 0) {
+          textoCondicionPedido =
+              "Por $meta compras de \$${montoMinimo.toInt()} o más obtienes $premioDesc";
+        }
+
+        double totalParaValidarMonto = totalVentaPedido;
+
+        if (prodsAplicablesStr.isNotEmpty &&
+            prodsAplicablesStr != '[]' &&
+            prodsAplicablesStr != 'null') {
+          List<int> idsPermitidos = [];
+          try {
+            idsPermitidos = List<int>.from(jsonDecode(prodsAplicablesStr));
+          } catch (_) {}
+
+          if (idsPermitidos.isNotEmpty && pedidoId != null && pedidoId > 0) {
+            final itemsPedido = await db.query(
+              'detalle_pedidos',
+              columns: ['producto_id', 'subtotal'],
+              where: 'pedido_id = ?',
+              whereArgs: [pedidoId],
+            );
+
+            bool comproProductoRequerido = false;
+            double subtotalProductosValidos = 0.0;
+
+            for (var item in itemsPedido) {
+              int pId = (item['producto_id'] as num?)?.toInt() ?? 0;
+              if (idsPermitidos.contains(pId)) {
+                comproProductoRequerido = true;
+                subtotalProductosValidos +=
+                    (item['subtotal'] as num?)?.toDouble() ?? 0.0;
+              }
+            }
+
+            if (!comproProductoRequerido) {
+              continue; // No compró el producto requerido por esta tarjeta
+            }
+
+            totalParaValidarMonto = subtotalProductosValidos;
+
+            if (idsPermitidos.length == 1) {
+              final pMatch = await db.query(
+                'productos',
+                columns: ['nombre'],
+                where: 'id = ?',
+                whereArgs: [idsPermitidos.first],
+                limit: 1,
+              );
+              if (pMatch.isNotEmpty) {
+                textoCondicionPedido =
+                    "Por $meta compras de ${pMatch.first['nombre']} obtienes $premioDesc";
+              }
+            } else if (idsPermitidos.isNotEmpty) {
+              textoCondicionPedido =
+                  "Por $meta compras de (${idsPermitidos.length}) productos específicos obtienes $premioDesc";
+            }
+          }
+        }
 
         // Validar monto mínimo por compra
-        if (montoMinimo > 0 && totalVentaPedido < montoMinimo) {
+        if (montoMinimo > 0 && totalParaValidarMonto < montoMinimo) {
           continue;
         }
 
@@ -1758,7 +1880,7 @@ class _PantallaGestionPedidosState extends State<PantallaGestionPedidos>
                 nombreNegocio: nomNegocio,
                 puntosActuales: newPts,
                 meta: meta,
-                premioDesc: premioDesc,
+                premioDesc: "$textoCondicionPedido (Tienes $newPts/$meta)",
               );
 
               // 🔥 Evitar enviar la notificación de vendedor si el cliente es la misma cuenta (pruebas "Yo")
