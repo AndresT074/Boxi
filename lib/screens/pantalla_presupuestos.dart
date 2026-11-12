@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:async';
+import 'package:firebase_database/firebase_database.dart';
 import 'package:flutter/material.dart';
 import 'package:sqflite/sqflite.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -197,9 +198,32 @@ class _PantallaPresupuestosState extends State<PantallaPresupuestos> {
         prodsProcesados.add(pClon);
       }
 
-      // 2. CAPITAL GLOBAL DE REINVERSIÓN (Con soporte de reinicio total a $0)
+      // 2. CAPITAL GLOBAL DE REINVERSIÓN (Con soporte de reinicio total a $0 en Realtime DB)
       final SharedPreferences prefsInst = await SharedPreferences.getInstance();
       String? fechaReinicio = prefsInst.getString('fecha_reinicio_capital');
+
+      // 🔥 SINCRONIZAR REINICIO DESDE REALTIME DATABASE SI CERRÓ SESIÓN O CAMBIÓ DE CELULAR
+      final userActual = FirebaseAuth.instance.currentUser;
+      if (userActual != null) {
+        try {
+          final snapFecha = await FirebaseDatabase.instance
+              .ref("datos_privados/${userActual.uid}/fecha_reinicio_capital")
+              .get()
+              .timeout(const Duration(seconds: 2));
+          if (snapFecha.exists && snapFecha.value != null) {
+            String fechaNube = snapFecha.value.toString();
+            if (fechaReinicio == null ||
+                fechaNube.compareTo(fechaReinicio) > 0) {
+              fechaReinicio = fechaNube;
+              await prefsInst.setString(
+                'fecha_reinicio_capital',
+                fechaReinicio,
+              );
+            }
+          }
+        } catch (_) {}
+      }
+
       String filtroFechaReinicio =
           (fechaReinicio != null && fechaReinicio.isNotEmpty)
           ? "AND COALESCE(p.fecha_pago, p.fecha_hora) >= '$fechaReinicio'"
@@ -839,22 +863,38 @@ class _PantallaPresupuestosState extends State<PantallaPresupuestos> {
               if (await _verificarIdentidadUrgente()) {
                 final db = await DBHelper.instance.database;
                 final prefs = await SharedPreferences.getInstance();
+                final String fechaIso = DateTime.now().toIso8601String();
 
-                // 1. Marca la fecha/hora exacta del reinicio para empezar el recuperado en 0
-                await prefs.setString(
-                  'fecha_reinicio_capital',
-                  DateTime.now().toIso8601String(),
-                );
+                // 1. Marca local en SharedPreferences
+                await prefs.setString('fecha_reinicio_capital', fechaIso);
 
-                // 2. Borra las compras y ajustes manuales
+                // 2. Borra compras y ajustes manuales locales en SQLite
                 await db.delete('ajustes_capital');
 
-                // 3. Sincroniza con la nube si es usuario Pro
+                // 3. 🔥 GUARDAR EN REALTIME DATABASE (DESTRUYE AJUSTES VIEJOS Y FIJA FECHA)
+                final user = FirebaseAuth.instance.currentUser;
+                if (user != null) {
+                  try {
+                    final ref = FirebaseDatabase.instance.ref(
+                      "datos_privados/${user.uid}",
+                    );
+                    await ref.update({
+                      'fecha_reinicio_capital': fechaIso,
+                      'ajustes_capital':
+                          null, // Borra todos los ajustes viejos de la nube
+                      'timestamp_privado': ServerValue.timestamp,
+                    });
+                  } catch (e) {
+                    debugPrint("Error guardando reinicio en Realtime DB: $e");
+                  }
+                }
+
+                // 4. Sincroniza con la nube si es usuario Pro
                 if (_esPremiumUsuario) {
                   await ServicioNube.respaldarDatosPrivadosRTDB();
                 }
 
-                // 4. Recalcula el motor financiero en 0
+                // 5. Recalcula el motor financiero en $0 inmediato
                 await _ejecutarMotorFinanciero();
 
                 if (mounted) {

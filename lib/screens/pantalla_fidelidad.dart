@@ -1,5 +1,8 @@
 import 'dart:io';
 import 'dart:async';
+import 'dart:ui' as ui; // 👈 Soluciona los errores de 'ui'
+import 'package:path_provider/path_provider.dart'; // 👈 Soluciona el error de 'getTemporaryDirectory'
+import 'package:share_plus/share_plus.dart'; // 👈 Soluciona el error de 'Share'
 import 'package:http/http.dart' as http;
 import 'package:sqflite/sqflite.dart';
 import 'package:flutter/material.dart';
@@ -1692,15 +1695,30 @@ class _PantallaFidelidadState extends State<PantallaFidelidad> {
                           const SizedBox(height: 6),
                           TextField(
                             controller: montoCtrl,
+                            enabled:
+                                tipoAlcance !=
+                                'especificos', // 🔥 Se inhabilita si es específico
                             keyboardType: TextInputType.number,
                             onChanged: (v) => setModalState(() {}),
                             style: TextStyle(
-                              color: isOscuro ? Colors.white : Colors.black87,
+                              color: tipoAlcance == 'especificos'
+                                  ? Colors.grey
+                                  : (isOscuro ? Colors.white : Colors.black87),
                               fontWeight: FontWeight.bold,
                               fontSize: 14,
                             ),
                             decoration: InputDecoration(
-                              hintText: "Ej: 20000",
+                              hintText: tipoAlcance == 'especificos'
+                                  ? "Inhabilitado para productos específicos"
+                                  : "Ej: 20000",
+                              filled: true,
+                              fillColor: tipoAlcance == 'especificos'
+                                  ? (isOscuro
+                                        ? Colors.white.withOpacity(0.02)
+                                        : Colors.grey.shade200)
+                                  : (isOscuro
+                                        ? Colors.white.withOpacity(0.05)
+                                        : Colors.grey.shade100),
                               hintStyle: TextStyle(
                                 color: Colors.grey.shade400,
                                 fontWeight: FontWeight.normal,
@@ -1717,10 +1735,6 @@ class _PantallaFidelidadState extends State<PantallaFidelidad> {
                                     ? Colors.cyanAccent
                                     : const Color(0xFF0D47A1),
                               ),
-                              filled: true,
-                              fillColor: isOscuro
-                                  ? Colors.white.withOpacity(0.05)
-                                  : Colors.grey.shade100,
                               border: OutlineInputBorder(
                                 borderRadius: BorderRadius.circular(16),
                                 borderSide: BorderSide.none,
@@ -1798,10 +1812,13 @@ class _PantallaFidelidadState extends State<PantallaFidelidad> {
                                       selectedColor: Colors.purpleAccent
                                           .withOpacity(0.25),
                                       onSelected: (v) {
-                                        if (v)
-                                          setModalState(
-                                            () => tipoAlcance = 'especificos',
-                                          );
+                                        if (v) {
+                                          setModalState(() {
+                                            tipoAlcance = 'especificos';
+                                            montoCtrl
+                                                .clear(); // 🔥 Limpia el monto mínimo automáticamente
+                                          });
+                                        }
                                       },
                                     ),
                                   ),
@@ -2116,8 +2133,15 @@ class _PantallaFidelidadState extends State<PantallaFidelidad> {
                                   label: const Text("GUARDAR TARJETA", style: TextStyle(fontWeight: FontWeight.w900, fontSize: 12, letterSpacing: 0.5)),
                                   onPressed: () async {
                                     String premio = premioCtrl.text.trim();
-                                    int meta = int.tryParse(metaCtrl.text.trim()) ?? 0;
-                                    double montoMin = double.tryParse(montoCtrl.text.trim()) ?? 0.0;
+                                    int meta =
+                                        int.tryParse(metaCtrl.text.trim()) ?? 0;
+                                    double montoMin =
+                                        tipoAlcance == 'especificos'
+                                        ? 0.0
+                                        : (double.tryParse(
+                                                montoCtrl.text.trim(),
+                                              ) ??
+                                              0.0);
 
                                     if (premio.isEmpty || meta <= 0) {
                                       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("⚠️ Ingresa la recompensa y una meta válida.")));
@@ -4252,6 +4276,11 @@ final user = FirebaseAuth.instance.currentUser;
                                     String tarjetaIdStr = t['id'].toString();
                                     String tituloTarj = t['titulo'] ?? 'Tarjeta';
 
+                                    if (val == 'share') {
+                                      _compartirTarjetaFidelidadGrafica(t);
+                                      return;
+                                    }
+
                                     if (val == 'edit') {
                                       _mostrarModalCrearTarjeta(tarjetaAEditar: t);
                                     } else if (val == 'toggle') {
@@ -4344,9 +4373,75 @@ final user = FirebaseAuth.instance.currentUser;
                                     }
                                   },
                                   itemBuilder: (ctx) => [
-                                    const PopupMenuItem(value: 'edit', child: Row(children: [Icon(Icons.edit, size: 16, color: Colors.orange), SizedBox(width: 8), Text("Editar")])),
-                                    PopupMenuItem(value: 'toggle', child: Row(children: [Icon(esActiva ? Icons.visibility_off : Icons.visibility, size: 16, color: Colors.blue), SizedBox(width: 8), Text(esActiva ? "Inactivar" : "Activar")])),
-                                    const PopupMenuItem(value: 'delete', child: Row(children: [Icon(Icons.delete_outline, size: 16, color: Colors.red), SizedBox(width: 8), Text("Eliminar", style: TextStyle(color: Colors.red))])),
+                                    const PopupMenuItem(
+                                      value: 'share',
+                                      child: Row(
+                                        children: [
+                                          Icon(
+                                            Icons.share_rounded,
+                                            size: 16,
+                                            color: Colors.green,
+                                          ),
+                                          SizedBox(width: 8),
+                                          Text(
+                                            "Compartir Tarjeta",
+                                            style: TextStyle(
+                                              color: Colors.green,
+                                              fontWeight: FontWeight.bold,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    const PopupMenuItem(
+                                      value: 'edit',
+                                      child: Row(
+                                        children: [
+                                          Icon(
+                                            Icons.edit,
+                                            size: 16,
+                                            color: Colors.orange,
+                                          ),
+                                          SizedBox(width: 8),
+                                          Text("Editar"),
+                                        ],
+                                      ),
+                                    ),
+                                    PopupMenuItem(
+                                      value: 'toggle',
+                                      child: Row(
+                                        children: [
+                                          Icon(
+                                            esActiva
+                                                ? Icons.visibility_off
+                                                : Icons.visibility,
+                                            size: 16,
+                                            color: Colors.blue,
+                                          ),
+                                          SizedBox(width: 8),
+                                          Text(
+                                            esActiva ? "Inactivar" : "Activar",
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    const PopupMenuItem(
+                                      value: 'delete',
+                                      child: Row(
+                                        children: [
+                                          Icon(
+                                            Icons.delete_outline,
+                                            size: 16,
+                                            color: Colors.red,
+                                          ),
+                                          SizedBox(width: 8),
+                                          Text(
+                                            "Eliminar",
+                                            style: TextStyle(color: Colors.red),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
                                   ],
                                 ),
                               ],
@@ -4424,7 +4519,373 @@ final user = FirebaseAuth.instance.currentUser;
       ),
     );
   }
-  
+  // 🔥 COMPARTE LA TARJETA EN IMAGEN + ENLACE CON AUTODIRECCIÓN AL PRODUCTO
+  Future<void> _compartirTarjetaFidelidadGrafica(Map<String, dynamic> t) async {
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null) return;
+
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => const AlertDialog(
+        content: Row(
+          children: [
+            CircularProgressIndicator(color: Color(0xFF0D47A1)),
+            SizedBox(width: 20),
+            Expanded(child: Text("Diseñando tarjeta de fidelidad...")),
+          ],
+        ),
+      ),
+    );
+
+    try {
+      int meta = ((t['meta_compras'] ?? 10) as num).toInt();
+      double montoMin = ((t['monto_minimo'] ?? 0) as num).toDouble();
+      String premio =
+          t['premio_descripcion'] ?? t['titulo'] ?? 'Premio Especial';
+      String prodsJson = t['productos_aplicables']?.toString() ?? '';
+      String fotoPremio = (t['foto_path'] ?? t['fotoPath'] ?? '').toString();
+
+      String? prodIdEspecifico;
+      if (prodsJson.isNotEmpty && prodsJson != '[]' && prodsJson != 'null') {
+        try {
+          List<dynamic> ids = jsonDecode(prodsJson);
+          if (ids.isNotEmpty) {
+            prodIdEspecifico = ids.first.toString();
+          }
+        } catch (_) {}
+      }
+
+      String linkCatalogo =
+          "https://boxi-catalogo.web.app/catalogo/?id=${user.uid}";
+      if (prodIdEspecifico != null) {
+        linkCatalogo += "&prod=$prodIdEspecifico";
+      }
+
+      String textoCondicion = construirTextoCondicionTarjeta(
+        meta: meta,
+        montoMinimo: montoMin,
+        premio: premio,
+        productosAplicablesJson: prodsJson,
+        mapaNombresProductos: _mapaNombresProductos,
+      );
+
+      StringBuffer sb = StringBuffer();
+      sb.writeln("🎁 *¡TARJETA DE REGALO Y FIDELIDAD!* 🎁");
+      sb.writeln(
+        "🏪 *${_nombreNegocio.toUpperCase()}* te premia por tu preferencia.\n",
+      );
+      sb.writeln("🏆 *RECOMPENSA:* $premio");
+      sb.writeln("📌 *CONDICIÓN:* $textoCondicion\n");
+      sb.writeln("✨ *¡Empieza a sumar puntos desde hoy!*");
+      if (prodIdEspecifico != null) {
+        sb.writeln(
+          "🛍️ *Pide este producto en nuestro catálogo web (se añadirá a tu carrito):*",
+        );
+      } else {
+        sb.writeln("🛍️ *Haz tu pedido en nuestro catálogo web oficial:*");
+      }
+      sb.writeln("👉 $linkCatalogo");
+
+      // Dibuja la tarjeta idéntica a la vista web de la imagen 2
+      Uint8List bytesImagen = await _dibujarTarjetaFidelidadCanvas(
+        nombreNegocio: _nombreNegocio,
+        premio: premio,
+        meta: meta,
+        textoCondicion: textoCondicion,
+        logoNegocioPath: _logoPath,
+        fotoPremioPath: fotoPremio,
+      );
+
+      final tempDir = await getTemporaryDirectory();
+      final File file = File(
+        '${tempDir.path}/tarjeta_${t['id']}_${DateTime.now().millisecondsSinceEpoch}.png',
+      );
+      await file.writeAsBytes(bytesImagen, flush: true);
+
+      if (mounted) Navigator.pop(context);
+      await Future.delayed(const Duration(milliseconds: 300));
+
+      await Share.shareXFiles([
+        XFile(file.path, mimeType: 'image/png'),
+      ], text: sb.toString());
+    } catch (e) {
+      if (mounted) {
+        Navigator.pop(context);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text("Error al compartir tarjeta: $e")),
+        );
+      }
+    }
+  }
+
+  // 🎨 DIBUJA LA TARJETA COMPACTA EXACTA A LA PANTALLA WEB / APP (IMAGEN 2)
+  Future<Uint8List> _dibujarTarjetaFidelidadCanvas({
+    required String nombreNegocio,
+    required String premio,
+    required int meta,
+    required String textoCondicion,
+    required String logoNegocioPath,
+    required String fotoPremioPath,
+  }) async {
+    const double width = 640;
+
+    // Cargar imagen del Logo y del Premio en memoria
+    Future<ui.Image?> cargarImagen(String pathOrUrl) async {
+      if (pathOrUrl.trim().isEmpty) return null;
+      try {
+        Uint8List? bytes;
+        if (pathOrUrl.startsWith('http')) {
+          final res = await http
+              .get(Uri.parse(pathOrUrl))
+              .timeout(const Duration(seconds: 4));
+          if (res.statusCode == 200) bytes = res.bodyBytes;
+        } else if (pathOrUrl.length > 500) {
+          bytes = base64Decode(pathOrUrl.replaceAll(RegExp(r'\s+'), ''));
+        } else {
+          File f = File(pathOrUrl);
+          if (f.existsSync()) bytes = await f.readAsBytes();
+        }
+        if (bytes != null) {
+          final codec = await ui.instantiateImageCodec(bytes, targetWidth: 150);
+          final frame = await codec.getNextFrame();
+          return frame.image;
+        }
+      } catch (_) {}
+      return null;
+    }
+
+    final ui.Image? imgLogo = await cargarImagen(logoNegocioPath);
+    final ui.Image? imgPremio = await cargarImagen(fotoPremioPath);
+
+    // Calcular altura compacta exacta según la cantidad de filas (5 columnas por fila)
+    const int cols = 5;
+    int rows = (meta / cols).ceil();
+    if (rows == 0) rows = 1;
+    const double slotHeight = 72;
+    const double slotSpacing = 10;
+    double alturaSlots = (rows * slotHeight) + ((rows - 1) * slotSpacing);
+
+    // Altura total sin espacios sobrantes
+    double height = 240 + alturaSlots + 40;
+
+    final recorder = ui.PictureRecorder();
+    final canvas = Canvas(recorder, Rect.fromLTWH(0, 0, width, height));
+
+    // 1. Fondo de la tarjeta (Azul noche elegante)
+    final bgPaint = Paint()..color = const Color(0xFF0D1B2A);
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        Rect.fromLTWH(0, 0, width, height),
+        const Radius.circular(24),
+      ),
+      bgPaint,
+    );
+
+    final borderCard = Paint()
+      ..color = const Color(0xFF00E5FF).withOpacity(0.3)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2;
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        Rect.fromLTWH(4, 4, width - 8, height - 8),
+        const Radius.circular(22),
+      ),
+      borderCard,
+    );
+
+    // 2. Cabecera Centrada: Logo Circular + Nombre
+    double headerY = 22;
+    double logoSize = 44;
+    double logoX = (width / 2) - 100;
+
+    if (imgLogo != null) {
+      canvas.save();
+      final circlePath = Path()
+        ..addOval(Rect.fromLTWH(logoX, headerY, logoSize, logoSize));
+      canvas.clipPath(circlePath);
+      canvas.drawImageRect(
+        imgLogo,
+        Rect.fromLTWH(
+          0,
+          0,
+          imgLogo.width.toDouble(),
+          imgLogo.height.toDouble(),
+        ),
+        Rect.fromLTWH(logoX, headerY, logoSize, logoSize),
+        Paint(),
+      );
+      canvas.restore();
+
+      // Borde al logo
+      canvas.drawCircle(
+        Offset(logoX + (logoSize / 2), headerY + (logoSize / 2)),
+        logoSize / 2,
+        Paint()
+          ..color = const Color(0xFF00E5FF).withOpacity(0.6)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.5,
+      );
+    }
+
+    final tpNom = TextPainter(
+      text: TextSpan(
+        text: nombreNegocio,
+        style: const TextStyle(
+          color: Colors.white,
+          fontSize: 20,
+          fontWeight: FontWeight.w900,
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+      maxLines: 1,
+    )..layout(maxWidth: 320);
+
+    double textX = imgLogo != null
+        ? (logoX + logoSize + 12)
+        : ((width - tpNom.width) / 2);
+    tpNom.paint(canvas, Offset(textX, headerY + 10));
+
+    // 3. Recuadro de la Recompensa (Igual a la imagen 2)
+    double boxY = headerY + logoSize + 18;
+    const double boxWidth = width - 48;
+    const double boxHeight = 74;
+    final boxRect = Rect.fromLTWH(24, boxY, boxWidth, boxHeight);
+
+    final boxPaint = Paint()..color = const Color(0xFF08273D);
+    final boxBorderPaint = Paint()
+      ..color = const Color(0xFF00E5FF).withOpacity(0.4)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.5;
+
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(boxRect, const Radius.circular(16)),
+      boxPaint,
+    );
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(boxRect, const Radius.circular(16)),
+      boxBorderPaint,
+    );
+
+    double textLeftOffset = 38;
+    if (imgPremio != null) {
+      // Imagen redondeada dentro del recuadro
+      double pImgSize = 54;
+      double pImgX = 36;
+      double pImgY = boxY + 10;
+      canvas.save();
+      final imgRect = Rect.fromLTWH(pImgX, pImgY, pImgSize, pImgSize);
+      canvas.clipRRect(
+        RRect.fromRectAndRadius(imgRect, const Radius.circular(12)),
+      );
+      canvas.drawImageRect(
+        imgPremio,
+        Rect.fromLTWH(
+          0,
+          0,
+          imgPremio.width.toDouble(),
+          imgPremio.height.toDouble(),
+        ),
+        imgRect,
+        Paint(),
+      );
+      canvas.restore();
+      textLeftOffset = pImgX + pImgSize + 14;
+    }
+
+    // Texto de la condición en color cyan vibrante
+    final tpCond = TextPainter(
+      text: TextSpan(
+        text: textoCondicion,
+        style: const TextStyle(
+          color: Color(0xFF00E5FF),
+          fontSize: 14,
+          fontWeight: FontWeight.bold,
+          height: 1.25,
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+      maxLines: 2,
+    )..layout(maxWidth: boxWidth - (textLeftOffset - 24) - 16);
+    tpCond.paint(
+      canvas,
+      Offset(textLeftOffset, boxY + (boxHeight - tpCond.height) / 2),
+    );
+
+    // 4. Título sobre los sellos
+    double bannerY = boxY + boxHeight + 14;
+    final tpBanner = TextPainter(
+      text: const TextSpan(
+        text: "🎉 ¡Empieza a Sumar Sellos!",
+        style: TextStyle(
+          color: Color(0xFF00E5FF),
+          fontSize: 15,
+          fontWeight: FontWeight.w900,
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+    )..layout();
+    tpBanner.paint(canvas, Offset((width - tpBanner.width) / 2, bannerY));
+
+    // 5. Casilleros de Sellos (Cuadrícula 5x2 exacta a la imagen 2)
+    double gridY = bannerY + 28;
+    double totalGridWidth = boxWidth;
+    double slotWidth = (totalGridWidth - ((cols - 1) * slotSpacing)) / cols;
+
+    for (int i = 0; i < meta; i++) {
+      int c = i % cols;
+      int r = i ~/ cols;
+
+      double x = 24 + c * (slotWidth + slotSpacing);
+      double y = gridY + r * (slotHeight + slotSpacing);
+
+      final slotRect = Rect.fromLTWH(x, y, slotWidth, slotHeight);
+      final slotPaint = Paint()..color = const Color(0xFF1E2838);
+      final slotBorder = Paint()
+        ..color = (i == meta - 1)
+            ? const Color(0xFFFFD54F)
+            : const Color(0xFF2E3D52)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = (i == meta - 1) ? 2 : 1.2;
+
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(slotRect, const Radius.circular(14)),
+        slotPaint,
+      );
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(slotRect, const Radius.circular(14)),
+        slotBorder,
+      );
+
+      // Si es el primer casillero, lo destacamos o ponemos el número normal
+      String txtNum = "${i + 1}";
+      final tpSlot = TextPainter(
+        text: TextSpan(
+          text: (i == meta - 1) ? "🎁" : txtNum,
+          style: TextStyle(
+            color: (i == meta - 1)
+                ? const Color(0xFFFFD54F)
+                : const Color(0xFF6B7D96),
+            fontSize: (i == meta - 1) ? 24 : 17,
+            fontWeight: FontWeight.w900,
+          ),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      tpSlot.paint(
+        canvas,
+        Offset(
+          x + (slotWidth - tpSlot.width) / 2,
+          y + (slotHeight - tpSlot.height) / 2,
+        ),
+      );
+    }
+
+    final picture = recorder.endRecording();
+    final img = await picture.toImage(width.toInt(), height.toInt());
+    final byteData = await img.toByteData(format: ui.ImageByteFormat.png);
+    return byteData!.buffer.asUint8List();
+  }
 }
 
 class AnuncioNativoWidget extends StatefulWidget {

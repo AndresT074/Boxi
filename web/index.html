@@ -58,7 +58,7 @@
     @keyframes dotPulse { 0%,100% { opacity: 1; transform: scale(1); } 50% { opacity: .35; transform: scale(.55); } }
   </style>
   <script>
-    const APP_VERSION = "5.6.6";
+    const APP_VERSION = "5.6.8";
 
     // 🔥 1. CARGA INSTANTÁNEA (Arranca en 0.5s en Incógnito y Celulares sin esperar bloqueos)
     var flutterScript = document.createElement('script');
@@ -66,21 +66,15 @@
     flutterScript.async = true;
     document.head.appendChild(flutterScript);
 
-    // 🔥 2. LIMPIEZA EN SEGUNDO PLANO (Elimina Service Workers sin frenar el inicio)
-    setTimeout(function() {
-      try {
-        if ('serviceWorker' in navigator) {
-          navigator.serviceWorker.getRegistrations().then(function(regs) {
-            for (let r of regs) r.unregister();
-          });
-        }
+    // 🔥 Limpieza segura solo al cambiar de versión (sin interrumpir conexiones activas)
+      if (localStorage.getItem('app_ver') !== APP_VERSION) {
+        localStorage.setItem('app_ver', APP_VERSION);
         if ('caches' in window) {
-          caches.keys().then(function(names) {
+          caches.keys().then(function (names) {
             for (let n of names) caches.delete(n);
           });
         }
-      } catch(e) {}
-    }, 800);
+      }
   </script>
   <!-- 🔥 DETECTOR INTELIGENTE: ANDROID ABRE APP/PLAY STORE - IPHONE Y PC CARGAN PÁGINA WEB -->
   <script>
@@ -114,7 +108,7 @@
       <div class="status-txt" id="statusTxt">Iniciando sistema...</div>
     </div>
   </div>
-  <div style="position: absolute; bottom: 20px; font-size: 10px; color: rgba(255,255,255,0.3); font-weight: bold;">V 5.6.6</div>
+  <div style="position: absolute; bottom: 20px; font-size: 10px; color: rgba(255,255,255,0.3); font-weight: bold;">V 5.6.8</div>
 </div>
 
 <script>

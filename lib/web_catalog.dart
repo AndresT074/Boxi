@@ -62,11 +62,14 @@ class _CatalogoWebState extends State<CatalogoWeb> {
 
   // 🔥 CONTROLADORES DE ANIMACIÓN Y SCROLL
   final ScrollController _mainScrollCtrl = ScrollController();
-  final ScrollController _categoryBarScrollCtrl = ScrollController(); 
+  final ScrollController _categoryBarScrollCtrl = ScrollController();
   final Map<String, GlobalKey> _categoriaKeys = {};
   String _categoriaSeleccionada = "";
   Timer? _tickerTimer;
-  bool _userIsDragging = false; // 🔥 Pausa el movimiento automático mientras el usuario arrastra
+  bool _userIsDragging = false;
+  String? _targetProdId; // 👈 Guarda el id del producto del link
+  final GlobalKey _targetProdKey =
+      GlobalKey(); // 👈 Llave para deslizar hasta él 
 
   @override
   void initState() {
@@ -182,7 +185,35 @@ class _CatalogoWebState extends State<CatalogoWeb> {
         setState(() {
           _estaCargando = false;
         });
-        _iniciarTickerCategorias(); // 🔥 Arranca el tren infinito al cargar las categorías
+        _iniciarTickerCategorias();
+
+        // 🔥 AUTO-AÑADIR AL CARRITO Y DESPLAZARSE AL PRODUCTO
+        _targetProdId = Uri.base.queryParameters['prod'];
+        if (_targetProdId != null && _targetProdId!.isNotEmpty) {
+          var targetProd = _productos.firstWhere(
+            (p) => p['id'].toString() == _targetProdId,
+            orElse: () => {},
+          );
+
+          if (targetProd.isNotEmpty) {
+            // 1. Añade 1 unidad al carrito de inmediato
+            _actualizarCantidad(targetProd, 1);
+
+            // 2. Se desliza suavemente hasta el producto
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              Future.delayed(const Duration(milliseconds: 400), () {
+                if (_targetProdKey.currentContext != null) {
+                  Scrollable.ensureVisible(
+                    _targetProdKey.currentContext!,
+                    duration: const Duration(milliseconds: 900),
+                    curve: Curves.easeInOutCubic,
+                    alignment: 0.15, // Queda en la parte superior visible
+                  );
+                }
+              });
+            });
+          }
+        }
       } else {
         debugPrint("⚠️ [DIAGNOSIS] No se encontraron datos en esa ruta de Realtime Database (snapshot.exists es falso).");
         setState(() => _estaCargando = false);
@@ -804,13 +835,32 @@ class _CatalogoWebState extends State<CatalogoWeb> {
     }
 
     int cantTotalProd = 0;
-    carrito.forEach((key, item) { if (item['id'] == p['id']) cantTotalProd += (item['cantidad'] as int); });
+    carrito.forEach((key, item) {
+      if (item['id'] == p['id']) cantTotalProd += (item['cantidad'] as int);
+    });
+
+    // Identifica si este es el producto que vino en el enlace
+    bool esTarget =
+        _targetProdId != null && p['id'].toString() == _targetProdId;
+
     return Container(
-      key: ValueKey("prod_${p['id']}"), 
+      key: esTarget ? _targetProdKey : ValueKey("prod_${p['id']}"),
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(25),
-        boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.05), blurRadius: 15, offset: const Offset(0, 8))],
+        // 🔥 Si es el producto del link, se resalta con un borde verde brillante
+        border: esTarget
+            ? Border.all(color: const Color(0xFF2E7D32), width: 2.5)
+            : null,
+        boxShadow: [
+          BoxShadow(
+            color: esTarget
+                ? Colors.green.withOpacity(0.3)
+                : Colors.black.withOpacity(0.05),
+            blurRadius: esTarget ? 20 : 15,
+            offset: const Offset(0, 8),
+          ),
+        ],
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1073,7 +1123,9 @@ class _CatalogoWebState extends State<CatalogoWeb> {
         child: Container(
           constraints: const BoxConstraints(maxWidth: 500, maxHeight: 750),
           child: Dialog(
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(25)),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(25),
+            ),
             clipBehavior: Clip.antiAlias,
             child: SingleChildScrollView(
               child: Column(
@@ -1082,25 +1134,78 @@ class _CatalogoWebState extends State<CatalogoWeb> {
                 children: [
                   Stack(
                     children: [
-                      p['foto_path'] != null && p['foto_path'].toString().isNotEmpty
-                          ? Container(
-                              color: Colors.black12, 
-                              width: double.infinity,
-                              height: 300,
-                              child: p['foto_path'].toString().startsWith('http')
-                                ? Image.network(
-                                    optimizarUrlCloudinary(p['foto_path'], width: 400), // 🔥 Misma URL de la tarjeta = Abre en 0ms directo de la RAM
-                                    fit: BoxFit.contain,
-                                    gaplessPlayback: true,
-                                    errorBuilder: (_, __, ___) => const Icon(Icons.broken_image, size: 60, color: Colors.grey),
-                                  )
-                                : Image.memory(base64Decode(p['foto_path']), fit: BoxFit.contain, gaplessPlayback: true)
-                            )
-                          : Container(height: 250, width: double.infinity, color: Colors.grey.shade200, child: const Icon(Icons.image, size: 60, color: Colors.grey)),
+                      Container(
+                        color: Colors.black12,
+                        width: double.infinity,
+                        height: 320,
+                        // 🔥 ZOOM INTERACTIVO HABILITADO
+                        child: ClipRect(
+                          child: InteractiveViewer(
+                            panEnabled: true,
+                            minScale: 1.0,
+                            maxScale: 4.0,
+                            child:
+                                p['foto_path'] != null &&
+                                    p['foto_path'].toString().isNotEmpty
+                                ? (p['foto_path'].toString().startsWith('http')
+                                      ? Image.network(
+                                          optimizarUrlCloudinary(
+                                            p['foto_path'],
+                                            width: 800,
+                                          ),
+                                          fit: BoxFit.contain,
+                                          gaplessPlayback: true,
+                                          errorBuilder: (_, __, ___) =>
+                                              const Icon(
+                                                Icons.broken_image,
+                                                size: 60,
+                                                color: Colors.grey,
+                                              ),
+                                        )
+                                      : Image.memory(
+                                          base64Decode(p['foto_path']),
+                                          fit: BoxFit.contain,
+                                          gaplessPlayback: true,
+                                        ))
+                                : const Icon(
+                                    Icons.image,
+                                    size: 60,
+                                    color: Colors.grey,
+                                  ),
+                          ),
+                        ),
+                      ),
+
+                      // 🔥 BOTÓN "X" PARA CERRAR
+                      Positioned(
+                        top: 12,
+                        right: 12,
+                        child: Material(
+                          color: Colors.transparent,
+                          child: InkWell(
+                            onTap: () => Navigator.pop(ctx),
+                            borderRadius: BorderRadius.circular(30),
+                            child: Container(
+                              padding: const EdgeInsets.all(7),
+                              decoration: BoxDecoration(
+                                color: Colors.black.withOpacity(0.6),
+                                shape: BoxShape.circle,
+                              ),
+                              child: const Icon(
+                                Icons.close,
+                                color: Colors.white,
+                                size: 22,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+
+                      // Indicador de Oferta
                       if (descPct > 0)
                         Positioned(
-                          top: 20,
-                          left: 20,
+                          top: 15,
+                          left: 15,
                           child: Container(
                             padding: const EdgeInsets.symmetric(
                               horizontal: 12,
@@ -1118,31 +1223,63 @@ class _CatalogoWebState extends State<CatalogoWeb> {
                               ),
                             ),
                           ),
-                        )
+                        ),
                     ],
                   ),
-                  
+
                   Padding(
                     padding: const EdgeInsets.all(25),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(p['nombre'], style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w900)),
+                        Text(
+                          p['nombre'],
+                          style: const TextStyle(
+                            fontSize: 22,
+                            fontWeight: FontWeight.w900,
+                          ),
+                        ),
                         const SizedBox(height: 10),
-                        
+
                         if (descPct > 0)
-                          Text("Antes: \$${precioOriginal.toStringAsFixed(0)}", style: const TextStyle(fontSize: 16, color: Colors.red, decoration: TextDecoration.lineThrough)),
-                        
-                        Text("\$${precioOferta.toStringAsFixed(0)}", style: const TextStyle(fontSize: 28, color: Color(0xFF1B5E20), fontWeight: FontWeight.w900)),
-                        
+                          Text(
+                            "Antes: \$${precioOriginal.toStringAsFixed(0)}",
+                            style: const TextStyle(
+                              fontSize: 16,
+                              color: Colors.red,
+                              decoration: TextDecoration.lineThrough,
+                            ),
+                          ),
+
+                        Text(
+                          "\$${precioOferta.toStringAsFixed(0)}",
+                          style: const TextStyle(
+                            fontSize: 28,
+                            color: Color(0xFF1B5E20),
+                            fontWeight: FontWeight.w900,
+                          ),
+                        ),
+
                         const SizedBox(height: 20),
-                        const Text("Descripción:", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: Colors.blueGrey)),
+                        const Text(
+                          "Descripción:",
+                          style: TextStyle(
+                            fontWeight: FontWeight.bold,
+                            fontSize: 16,
+                            color: Colors.blueGrey,
+                          ),
+                        ),
                         const SizedBox(height: 8),
                         Text(
-                          p['descripcion'] != null && p['descripcion'].toString().trim().isNotEmpty 
-                              ? p['descripcion'] 
+                          p['descripcion'] != null &&
+                                  p['descripcion'].toString().trim().isNotEmpty
+                              ? p['descripcion']
                               : "No hay descripción disponible para este producto.",
-                          style: const TextStyle(fontSize: 15, color: Colors.black87, height: 1.4),
+                          style: const TextStyle(
+                            fontSize: 15,
+                            color: Colors.black87,
+                            height: 1.4,
+                          ),
                         ),
                       ],
                     ),
@@ -1443,87 +1580,162 @@ class _CatalogoWebState extends State<CatalogoWeb> {
                     shape: const StadiumBorder(),
                     elevation: 5,
                   ),
-                  // 🔥 Si ya está enviando, deshabilitamos el botón físicamente (null)
-                  onPressed: _enviandoPedido ? null : () async {
-                    String indClean = indC.text.trim().replaceAll(RegExp(r'\D'), '');
-                    String numClean = tC.text.trim().replaceAll(RegExp(r'\D'), '');
-                    String numeroCompleto = "$indClean$numClean";
+                  onPressed: _enviandoPedido
+                        ? null
+                        : () async {
+                            String indClean = indC.text.trim().replaceAll(
+                              RegExp(r'\D'),
+                              '',
+                            );
+                            String numClean = tC.text.trim().replaceAll(
+                              RegExp(r'\D'),
+                              '',
+                            );
+                            String numeroCompleto = "$indClean$numClean";
 
-                    if (nC.text.isEmpty || indClean.isEmpty || numClean.isEmpty) {
-                      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("⚠️ Completa tu nombre, indicativo y WhatsApp para poder contactarte.")));
-                      return;
-                    }
-        
-                    // 🔥 Bloqueamos clics adicionales inmediatamente
-                    setState(() => _enviandoPedido = true);
-                    setModalState(() {}); // Actualiza el modal para mostrar la animación de carga
+                            if (nC.text.isEmpty ||
+                                indClean.isEmpty ||
+                                numClean.isEmpty) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(
+                                  content: Text(
+                                    "⚠️ Completa tu nombre, indicativo y WhatsApp para poder contactarte.",
+                                  ),
+                                ),
+                              );
+                              return;
+                            }
 
-                    try {
-                      await prefs.setString('cache_nombre', nC.text.trim());
-                      await prefs.setString('cache_negocio', negC.text.trim());
-                      await prefs.setString('cache_depto', deptoC.text.trim());
-                      await prefs.setString('cache_ciudad', cC.text.trim());
-                      await prefs.setString('cache_direccion', dC.text.trim());
-                      
-                      await prefs.setString('cache_telefono_indicativo', indClean);
-                      await prefs.setString('cache_telefono_numero', numClean);
-                      await prefs.setString('cache_telefono', numeroCompleto);
-          
-                      final DateTime ahora = DateTime.now();
-                      final DateTime fechaExpiracion = ahora.add(const Duration(days: 7));
-          
-                      StringBuffer sb = StringBuffer();
-                      sb.writeln("📦 *¡Hola! Acabo de hacer un pedido en tu catálogo web*\n");
-                      sb.writeln("*Cliente:* ${nC.text.trim()}");
-                      sb.writeln("*Mi pedido es:*");
-                      for (var item in carrito.values) {
-                        double pFinal = (item['precio_final'] as num).toDouble();
-                        sb.writeln("▪️ ${item['cantidad']}x ${item['nombre']} (\$${(pFinal * item['cantidad']).toStringAsFixed(0)})");
-                      }
-                      sb.writeln("\n*TOTAL:* \$${totalPedido.toStringAsFixed(0)}");
-                      sb.writeln("\nQuedo atento a la confirmación.");
+                            setState(() => _enviandoPedido = true);
+                            setModalState(() {});
 
-                      String mensajeCodificado = Uri.encodeComponent(sb.toString());
+                            try {
+                              await prefs.setString(
+                                'cache_nombre',
+                                nC.text.trim(),
+                              );
+                              await prefs.setString(
+                                'cache_negocio',
+                                negC.text.trim(),
+                              );
+                              await prefs.setString(
+                                'cache_depto',
+                                deptoC.text.trim(),
+                              );
+                              await prefs.setString(
+                                'cache_ciudad',
+                                cC.text.trim(),
+                              );
+                              await prefs.setString(
+                                'cache_direccion',
+                                dC.text.trim(),
+                              );
 
-                      // Enviamos la orden
-                      await FirebaseFirestore.instance.collection('solicitudes').add({
-                        'adminId': widget.adminId,
-                        'adminEmail': adminEmail ?? "desconocido",
-                        'cliente': {
-                          'nombre': nC.text.trim(),
-                          'negocio': negC.text.trim(),
-                          'direccion': dC.text.trim(),
-                          'departamento': deptoC.text.trim(),
-                          'ciudad': cC.text.trim(),
-                          'telefono': numeroCompleto,
-                        },
-                        'productos': carrito.values.toList(), 
-                        'total': totalPedido,
-                        'estado': 'pendiente',
-                        'fecha': ahora.toIso8601String(),
-                        'expireAt': Timestamp.fromDate(fechaExpiracion),
-                      });
+                              await prefs.setString(
+                                'cache_telefono_indicativo',
+                                indClean,
+                              );
+                              await prefs.setString(
+                                'cache_telefono_numero',
+                                numClean,
+                              );
+                              await prefs.setString(
+                                'cache_telefono',
+                                numeroCompleto,
+                              );
 
-                      // Notificar por API
-                      await http.post(
-                        Uri.parse('https://boxi-api.vercel.app/api/notificar'),
-                        headers: {'Content-Type': 'application/json'},
-                        body: jsonEncode({
-                          'adminId': widget.adminId,
-                          'nombreCliente': nC.text.trim(),
-                        }),
-                      );
+                              final DateTime ahora = DateTime.now();
+                              final DateTime fechaExpiracion = ahora.add(
+                                const Duration(days: 7),
+                              );
 
-                      Navigator.pop(ctx);
-                      setState(() => carrito.clear());
-                      _mostrarDialogoExito(mensajeCodificado); 
-                    } catch (e) {
-                      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text("❌ Error al procesar tu pedido: $e")));
-                    } finally {
-                      // 🔥 Liberamos el cerrojo de envíos al terminar (éxito o error)
-                      setState(() => _enviandoPedido = false);
-                    }
-                  },
+                              StringBuffer sb = StringBuffer();
+                              sb.writeln(
+                                "📦 *¡Hola! Acabo de hacer un pedido en tu catálogo web*\n",
+                              );
+                              sb.writeln("*Cliente:* ${nC.text.trim()}");
+                              sb.writeln("*Mi pedido es:*");
+                              for (var item in carrito.values) {
+                                double pFinal = (item['precio_final'] as num)
+                                    .toDouble();
+                                sb.writeln(
+                                  "▪️ ${item['cantidad']}x ${item['nombre']} (\$${(pFinal * item['cantidad']).toStringAsFixed(0)})",
+                                );
+                              }
+                              sb.writeln(
+                                "\n*TOTAL:* \$${totalPedido.toStringAsFixed(0)}",
+                              );
+                              sb.writeln("\nQuedo atento a la confirmación.");
+
+                              String mensajeCodificado = Uri.encodeComponent(
+                                sb.toString(),
+                              );
+
+                              // 🔥 FIX 1: Timeout de 10s en Firestore para que NUNCA se quede en un bucle infinito
+                              await FirebaseFirestore.instance
+                                  .collection('solicitudes')
+                                  .add({
+                                    'adminId': widget.adminId,
+                                    'adminEmail': adminEmail ?? "desconocido",
+                                    'cliente': {
+                                      'nombre': nC.text.trim(),
+                                      'negocio': negC.text.trim(),
+                                      'direccion': dC.text.trim(),
+                                      'departamento': deptoC.text.trim(),
+                                      'ciudad': cC.text.trim(),
+                                      'telefono': numeroCompleto,
+                                    },
+                                    'productos': carrito.values.toList(),
+                                    'total': totalPedido,
+                                    'estado': 'pendiente',
+                                    'fecha': ahora.toIso8601String(),
+                                    'expireAt': Timestamp.fromDate(
+                                      fechaExpiracion,
+                                    ),
+                                  })
+                                  .timeout(const Duration(seconds: 10));
+
+                              // 🔥 FIX 2: La notificación corre en segundo plano y con timeout de 5s
+                              // Si Vercel duerme o falla, NO trabará ni bloqueará el pedido del cliente
+                              http
+                                  .post(
+                                    Uri.parse(
+                                      'https://boxi-api.vercel.app/api/notificar',
+                                    ),
+                                    headers: {
+                                      'Content-Type': 'application/json',
+                                    },
+                                    body: jsonEncode({
+                                      'adminId': widget.adminId,
+                                      'nombreCliente': nC.text.trim(),
+                                    }),
+                                  )
+                                  .timeout(const Duration(seconds: 5))
+                                  .catchError((_) => http.Response('', 500));
+
+                              if (mounted) {
+                                Navigator.pop(ctx);
+                                setState(() => carrito.clear());
+                                _mostrarDialogoExito(mensajeCodificado);
+                              }
+                            } catch (e) {
+                              if (mounted) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(
+                                    content: Text(
+                                      "❌ Error al procesar tu pedido: $e. Intenta nuevamente.",
+                                    ),
+                                    backgroundColor: Colors.red,
+                                  ),
+                                );
+                              }
+                            } finally {
+                              if (mounted) {
+                                setState(() => _enviandoPedido = false);
+                                setModalState(() {});
+                              }
+                            }
+                          },
                   // 🔥 Si está procesando, mostramos la animación de carga, de lo contrario el texto.
                   child: _enviandoPedido
                       ? const SizedBox(

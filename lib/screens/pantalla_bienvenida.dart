@@ -189,8 +189,9 @@ class _PantallaBienvenidaState extends State<PantallaBienvenida>
   bool _esPremium = false;
   late AnimationController _controller;
   bool _cargandoDatos = false;
-  static bool _primeraCargaEjecutada = false; 
+  static bool _primeraCargaEjecutada = false;
   final LocalAuthentication _localAuth = LocalAuthentication();
+  String? _tokenPuntoPendiente; // 🔥 Guarda el token si hay un punto pendiente
 
   @override
   void initState() {
@@ -237,9 +238,13 @@ class _PantallaBienvenidaState extends State<PantallaBienvenida>
     
     await prefs.setString('local_boxi_path', rutaFinal);
 
-    String nuevoNombre = prefs.getString('nombre_negocio') ?? "NOMBREDETUNEGOCIOAQUI";
+    String nuevoNombre =
+        prefs.getString('nombre_negocio') ?? "NOMBREDETUNEGOCIOAQUI";
     String nuevaPath = prefs.getString('logo_path') ?? "";
     bool nuevoPremium = prefs.getBool('es_premium') ?? false;
+    String? tokenFidelidad = prefs.getString(
+      'pending_fidelidad_token',
+    ); // 🔥 Revisa si hay punto pendiente
 
     if (nuevaPath != _logoPath || _imageCached == null) {
       if (nuevaPath.isNotEmpty) {
@@ -266,9 +271,15 @@ class _PantallaBienvenidaState extends State<PantallaBienvenida>
 
     if (!mounted) return; // 🔥 Cancela si la pantalla ya no está activa para evitar el crash
     setState(() {
-      _nombreNegocio = (nuevoNombre == "nombredenegocioaqui") ? "NOMBREDETUNEGOCIOAQUI" : nuevoNombre;
+      _nombreNegocio = (nuevoNombre == "nombredenegocioaqui")
+          ? "NOMBREDETUNEGOCIOAQUI"
+          : nuevoNombre;
       _logoPath = nuevaPath;
       _esPremium = nuevoPremium;
+      _tokenPuntoPendiente =
+          (tokenFidelidad != null && tokenFidelidad.trim().isNotEmpty)
+          ? tokenFidelidad
+          : null;
     });
   }
 
@@ -1078,7 +1089,14 @@ class _PantallaBienvenidaState extends State<PantallaBienvenida>
                       ],
                       SizedBox(height: h * 0.025),
                       _botonCloud(user != null),
-                      SizedBox(height: h * 0.04),
+
+                      // 🔥 BANNER EXCLUSIVO: Solo aparece si hay un punto pendiente sin reclamar
+                      if (_tokenPuntoPendiente != null) ...[
+                        const SizedBox(height: 18),
+                        _buildBannerPuntoPendiente(user != null),
+                      ],
+
+                      SizedBox(height: h * 0.03),
                       if (_cargandoDatos)
                         Column(
                           children: [
@@ -2096,6 +2114,92 @@ class _PantallaBienvenidaState extends State<PantallaBienvenida>
       ),
     );
   }
+  Widget _buildBannerPuntoPendiente(bool estaLogueado) {
+    return InkWell(
+      onTap: () {
+        if (!estaLogueado) {
+          // Si no ha iniciado sesión, lo manda a ingresar
+          Navigator.push(
+            context,
+            MaterialPageRoute(builder: (_) => const PantallaLogin()),
+          ).then((_) => _cargarConfig());
+        } else {
+          // Si ya está logueado, entra a ventas donde se procesa el punto
+          _acceder(false);
+        }
+      },
+      borderRadius: BorderRadius.circular(16),
+      child: Container(
+        width: double.infinity,
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        decoration: BoxDecoration(
+          gradient: const LinearGradient(
+            colors: [Color(0xFFE65100), Color(0xFFFF9800)],
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+          ),
+          borderRadius: BorderRadius.circular(16),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.orange.withOpacity(0.4),
+              blurRadius: 15,
+              offset: const Offset(0, 5),
+            ),
+          ],
+          border: Border.all(color: Colors.white.withOpacity(0.3), width: 1.5),
+        ),
+        child: Row(
+          children: [
+            Container(
+              padding: const EdgeInsets.all(8),
+              decoration: BoxDecoration(
+                color: Colors.white.withOpacity(0.2),
+                shape: BoxShape.circle,
+              ),
+              child: const Icon(
+                Icons.card_giftcard_rounded,
+                color: Colors.white,
+                size: 24,
+              ),
+            ),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    "¡TIENES UN PUNTO PENDIENTE!",
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontWeight: FontWeight.w900,
+                      fontSize: 12,
+                      letterSpacing: 0.5,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    estaLogueado
+                        ? "Toca aquí para reclamarlo ahora"
+                        : "Ingresa para reclamar tu punto",
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const Icon(
+              Icons.arrow_forward_ios_rounded,
+              color: Colors.white,
+              size: 14,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }
 
 // ============================================================
@@ -2700,3 +2804,4 @@ class _DialogoPromocionJuegoState extends State<_DialogoPromocionJuego> {
     );
   }
 }
+

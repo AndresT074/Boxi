@@ -10,7 +10,31 @@ import 'servicio_notificaciones.dart';
 Future<void> _firebaseMessagingBackgroundHandler(RemoteMessage message) async {
   WidgetsFlutterBinding.ensureInitialized();
   await Firebase.initializeApp();
-  debugPrint("Notificación manejada por el sistema: ${message.messageId}");
+
+  // 🔥 Muestra la notificación local incluso con la app cerrada o minimizada
+  await ServicioNotificaciones.inicializar();
+
+  String tipo = message.data['tipo'] ?? '';
+  if (tipo == 'nuevo_pedido') {
+    String negocio = message.data['negocio'] ?? 'Tu Negocio';
+    String cliente = message.data['cliente'] ?? 'Un cliente';
+    await ServicioNotificaciones.mostrarNotificacionPedido(negocio, cliente);
+  } else if (tipo == 'punto_fidelidad' || tipo == 'fidelidad_vendedor') {
+    String titulo =
+        message.notification?.title ??
+        message.data['titulo'] ??
+        '🎁 ¡Punto de Fidelidad!';
+    String cuerpo =
+        message.notification?.body ??
+        message.data['cuerpo'] ??
+        'Tienes una nueva actualización en tus puntos.';
+    String tokenPayload = message.data['token'] ?? '';
+    await ServicioNotificaciones.mostrarNotificacionFidelidad(
+      titulo,
+      cuerpo,
+      token: tokenPayload,
+    );
+  }
 }
 
 class ServicioFCM {
@@ -23,6 +47,14 @@ class ServicioFCM {
       sound: true,
     );
 
+    // 🔥 Escuchar cuando el usuario inicia sesión para nunca perder el guardado del token
+    FirebaseAuth.instance.authStateChanges().listen((user) async {
+      if (user != null) {
+        String? token = await FirebaseMessaging.instance.getToken();
+        if (token != null) await _guardarToken(token);
+      }
+    });
+
     String? token = await FirebaseMessaging.instance.getToken();
     if (token != null) await _guardarToken(token);
 
@@ -32,7 +64,6 @@ class ServicioFCM {
     FirebaseMessaging.onMessage.listen((RemoteMessage message) async {
       await ServicioNotificaciones.inicializar();
 
-      // 🔥 Ya no asume que todo es 'nuevo_pedido'. Las campañas genéricas no tienen 'tipo'.
       String tipo = message.data['tipo'] ?? '';
 
       if (tipo == 'nuevo_pedido') {
@@ -58,7 +89,6 @@ class ServicioFCM {
           token: tokenPayload,
         );
       } else {
-        // 🔥 Captura las campañas de marketing programadas desde Firebase Console
         if (message.notification != null) {
           String titulo = message.notification!.title ?? 'Boxi';
           String cuerpo = message.notification!.body ?? '';
@@ -106,7 +136,7 @@ class ServicioFCM {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString('fcm_token', token);
 
-      debugPrint("✅ Token FCM asegurado en Firestore: $token");
+      debugPrint("✅ Token FCM asegurado en Firestore para ${user.uid}: $token");
     } catch (e) {
       debugPrint("❌ Error al guardar token en Firestore: $e");
     }

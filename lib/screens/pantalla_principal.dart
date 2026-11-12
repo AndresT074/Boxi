@@ -3,6 +3,7 @@ import 'dart:ui' as ui;
 import 'dart:convert';
 import 'dart:async';
 import 'dart:math';
+import 'package:qr_flutter/qr_flutter.dart';
 import 'package:firebase_database/firebase_database.dart';
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
@@ -1021,8 +1022,9 @@ class _PantallaPrincipalState extends State<PantallaPrincipal>
                           await FirebaseFirestore.instance.collection('usuarios').doc(user.uid).set(
                             {'whatsapp_admin': numeroCompleto}, SetOptions(merge: true)
                           );
-                          String link = "https://boxi-catalogo.web.app/catalogo/?id=${user.uid}";
-                          Share.share("📦 ¡Hola! Te comparto mi catálogo. Haz tus pedidos aquí:\n\n$link");
+                          
+                          // 🔥 MODAL DE SELECCIÓN: ENLACE O TARJETA QR ESTILO INSTAGRAM
+                          _mostrarModalOpcionesCompartirCatalogo(user.uid);
                         }
                       },
                       icon: Icon(_esPremium ? Icons.public : Icons.stars, size: 18),
@@ -1084,6 +1086,565 @@ class _PantallaPrincipalState extends State<PantallaPrincipal>
         ],
       ),
     );
+  }
+
+  // 📸 MODAL PARA ELEGIR COMPARTIR LINK O TARJETA QR INSTAGRAM
+  void _mostrarModalOpcionesCompartirCatalogo(String uid) {
+    final bool isOscuro = Theme.of(context).brightness == Brightness.dark;
+    String link = "https://boxi-catalogo.web.app/catalogo/?id=$uid";
+
+    showModalBottomSheet(
+      context: context,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(25)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 25),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 40,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: Colors.grey.shade400,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+              const SizedBox(height: 18),
+              const Text(
+                "Compartir Catálogo Web",
+                style: TextStyle(fontSize: 18, fontWeight: FontWeight.w900),
+              ),
+              const SizedBox(height: 6),
+              const Text(
+                "Elige el formato en el que deseas compartir:",
+                style: TextStyle(fontSize: 12, color: Colors.grey),
+              ),
+              const SizedBox(height: 22),
+
+              // Opción 1: Enlace Tradicional
+              ListTile(
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(15),
+                ),
+                tileColor: isOscuro
+                    ? Colors.white.withOpacity(0.05)
+                    : Colors.grey.shade100,
+                leading: Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: Colors.blue.withOpacity(0.15),
+                    shape: BoxShape.circle,
+                  ),
+                  child: const Icon(
+                    Icons.link_rounded,
+                    color: Colors.blue,
+                    size: 24,
+                  ),
+                ),
+                title: const Text(
+                  "Solo Enlace (Texto)",
+                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+                ),
+                subtitle: const Text(
+                  "Ideal para chats de WhatsApp o mensajes directos",
+                  style: TextStyle(fontSize: 11, color: Colors.grey),
+                ),
+                trailing: const Icon(Icons.arrow_forward_ios_rounded, size: 14),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  Share.share(
+                    "📦 ¡Hola! Te comparto mi catálogo oficial. Haz tus pedidos aquí:\n\n$link",
+                  );
+                },
+              ),
+              const SizedBox(height: 12),
+
+              // Opción 2: Tarjeta QR estilo Instagram
+              ListTile(
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(15),
+                ),
+                tileColor: isOscuro
+                    ? Colors.white.withOpacity(0.05)
+                    : Colors.grey.shade100,
+                leading: Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: const ui.Color.fromARGB(255, 206, 209, 217).withOpacity(0.15),
+                    shape: BoxShape.circle,
+                  ),
+                  child: const Icon(
+                    Icons.qr_code_2_rounded,
+                    color: ui.Color.fromARGB(255, 31, 177, 226),
+                    size: 24,
+                  ),
+                ),
+                title: const Text(
+                  "Tarjeta QR",
+                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+                ),
+                subtitle: const Text(
+                  "Imagen profesional para estados de WhatsApp e Instagram",
+                  style: TextStyle(fontSize: 11, color: Colors.grey),
+                ),
+                trailing: const Icon(Icons.arrow_forward_ios_rounded, size: 14),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _generarYCompartirQr(link);
+                },
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  // 🎨 TARJETA QR DEFINITIVA: QR GIGANTE, TEXTO GRANDE, CERO ESPACIO MUERTO Y DEGRADADO BRILLANTE
+  Future<void> _generarYCompartirQr(String linkCatalogo) async {
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => const AlertDialog(
+        content: Row(
+          children: [
+            CircularProgressIndicator(color: Color(0xFF0052D4)),
+            SizedBox(width: 20),
+            Expanded(child: Text("Diseñando tarjeta QR prémium...")),
+          ],
+        ),
+      ),
+    );
+
+    try {
+      const double width = 860;
+      const double height = 1200;
+
+      // 1. CARGAR LOGO DE BOXI
+      ui.Image? imgBoxi;
+      try {
+        final ByteData data = await rootBundle.load('assets/icon.png');
+        final codec = await ui.instantiateImageCodec(
+          data.buffer.asUint8List(),
+          targetWidth: 120,
+        );
+        final frame = await codec.getNextFrame();
+        imgBoxi = frame.image;
+      } catch (e) {
+        debugPrint("No se pudo cargar assets/icon.png: $e");
+      }
+
+      // 2. CARGAR LOGO DEL NEGOCIO
+      ui.Image? imgLogoNegocio;
+      if (_logoPath.isNotEmpty) {
+        try {
+          Uint8List? bytes;
+          if (_logoPath.startsWith('http')) {
+            final res = await http
+                .get(Uri.parse(_logoPath))
+                .timeout(const Duration(seconds: 4));
+            if (res.statusCode == 200) bytes = res.bodyBytes;
+          } else if (_logoPath.length > 500) {
+            bytes = base64Decode(_logoPath.replaceAll(RegExp(r'\s+'), ''));
+          } else {
+            File f = File(_logoPath);
+            if (f.existsSync()) bytes = await f.readAsBytes();
+          }
+          if (bytes != null) {
+            final codec = await ui.instantiateImageCodec(
+              bytes,
+              targetWidth: 220,
+            );
+            final frame = await codec.getNextFrame();
+            imgLogoNegocio = frame.image;
+          }
+        } catch (_) {}
+      }
+
+      final recorder = ui.PictureRecorder();
+      final canvas = Canvas(recorder, const Rect.fromLTWH(0, 0, width, height));
+
+      // 3. FONDO BRILLANTE, LLAMATIVO Y LUMINOSO (AZUL ELÉCTRICO ➔ PÚRPURA NEÓN ➔ VERDE MENTA)
+      final bgGradient = Paint()
+        ..shader = ui.Gradient.linear(
+          const Offset(0, 0),
+          const Offset(width, height),
+          [
+            const Color(0xFF0052D4), // Azul eléctrico vivo
+            const Color(0xFF7928CA), // Púrpura neón vibrante
+            const Color(0xFF00DF89), // Verde menta brillante
+          ],
+          [0.0, 0.48, 1.0],
+        );
+      canvas.drawRect(const Rect.fromLTWH(0, 0, width, height), bgGradient);
+
+      // 4. PATRÓN DE STICKERS (LOGO BOXI + EMOJIS DE COMPRAS)
+      const double stepX = 145;
+      const double stepY = 140;
+      int colCount = 0;
+      final List<String> iconosFondo = ["🛍️", "⚡", "🎁", "✨", "📦", "🚀"];
+
+      for (double y = 25; y < height + 40; y += stepY) {
+        colCount++;
+        double shiftX = (colCount % 2 == 0) ? (stepX / 2) : 0;
+        int iconIdx = 0;
+
+        for (double x = 15 + shiftX; x < width + 50; x += stepX) {
+          iconIdx++;
+          bool esIconoBoxi = (iconIdx % 2 == 0) && imgBoxi != null;
+
+          if (esIconoBoxi) {
+            canvas.save();
+            canvas.translate(x + 28, y + 28);
+            canvas.rotate((colCount % 2 == 0 ? 0.20 : -0.20));
+
+            // Sombra
+            canvas.drawRRect(
+              RRect.fromRectAndRadius(
+                const Rect.fromLTWH(-28, -28, 56, 56),
+                const Radius.circular(16),
+              ),
+              Paint()
+                ..color = Colors.black.withOpacity(0.20)
+                ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 8),
+            );
+
+            // Borde blanco de pegatina
+            canvas.drawRRect(
+              RRect.fromRectAndRadius(
+                const Rect.fromLTWH(-29, -29, 58, 58),
+                const Radius.circular(16),
+              ),
+              Paint()..color = Colors.white,
+            );
+
+            // Icono Boxi
+            canvas.drawImageRect(
+              imgBoxi,
+              Rect.fromLTWH(
+                0,
+                0,
+                imgBoxi.width.toDouble(),
+                imgBoxi.height.toDouble(),
+              ),
+              const Rect.fromLTWH(-25, -25, 50, 50),
+              Paint(),
+            );
+            canvas.restore();
+          } else {
+            String emoji =
+                iconosFondo[(iconIdx + colCount) % iconosFondo.length];
+            final tpEmoji = TextPainter(
+              text: TextSpan(
+                text: emoji,
+                style: TextStyle(
+                  fontSize: 34,
+                  shadows: [
+                    Shadow(
+                      color: Colors.black.withOpacity(0.3),
+                      blurRadius: 8,
+                      offset: const Offset(0, 4),
+                    ),
+                  ],
+                ),
+              ),
+              textDirection: TextDirection.ltr,
+            )..layout();
+            tpEmoji.paint(canvas, Offset(x + 10, y + 10));
+          }
+        }
+      }
+
+      // 5. TARJETA BLANCA COMPACTA (SIN ESPACIO MUERTO ABAJO)
+      const double cardW = 730;
+      const double cardH =
+          860; // 🔥 ALTURA REDUCIDA EXACTA PARA QUE TODO ENCAJE Y NO SOBRE BLANCO
+      final cardRect = Rect.fromLTWH(
+        (width - cardW) / 2,
+        (height - cardH) / 2,
+        cardW,
+        cardH,
+      );
+
+      // Sombra 3D profunda
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          cardRect.shift(const Offset(0, 18)),
+          const Radius.circular(42),
+        ),
+        Paint()
+          ..color = Colors.black.withOpacity(0.32)
+          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 40),
+      );
+
+      // Superficie blanca
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(cardRect, const Radius.circular(42)),
+        Paint()..color = Colors.white,
+      );
+
+      // 6. INSIGNIA SUPERIOR AUMENTADA
+      const double pillW = 450; // 👈 Aumentado de 390 a 450
+      const double pillH = 54; // 👈 Aumentado de 46 a 54
+      final pillRect = Rect.fromLTWH(
+        (width - pillW) / 2,
+        cardRect.top + 22,
+        pillW,
+        pillH,
+      );
+
+      final pillGradient = Paint()
+        ..shader = ui.Gradient.linear(
+          Offset(pillRect.left, 0),
+          Offset(pillRect.right, 0),
+          [const Color(0xFF0052D4), const Color(0xFF7928CA)],
+        );
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(pillRect, const Radius.circular(27)),
+        pillGradient,
+      );
+
+      final tpPill = TextPainter(
+        text: const TextSpan(
+          text: "✨ CATÁLOGO OFICIAL ✨",
+          style: TextStyle(
+            color: Colors.white,
+            fontSize:
+                21, // 👈 Aumentado de 16.5 a 21 (mucho más legible y llamativo)
+            fontWeight: FontWeight.w900,
+            letterSpacing: 1.5,
+          ),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      tpPill.paint(
+        canvas,
+        Offset(
+          (width - tpPill.width) / 2,
+          cardRect.top + 22 + (pillH - tpPill.height) / 2,
+        ),
+      );
+
+      // 7. CÓDIGO QR GIGANTE (DE 410px PASÓ A 510px PARA LLENAR EL ANCHO)
+      const double qrSize = 510; // 🔥 MUCHO MÁS GRANDE
+      final qrPainter = QrPainter(
+        data: linkCatalogo,
+        version: QrVersions.auto,
+        gapless: true,
+        color: const Color(
+          0xFF0A192F,
+        ), // Azul noche profundo para lectura ultra rápida
+        emptyColor: Colors.white,
+      );
+
+      final double qrX = (width - qrSize) / 2;
+      final double qrY = cardRect.top + 88;
+
+      canvas.save();
+      canvas.translate(qrX, qrY);
+      qrPainter.paint(canvas, const Size(qrSize, qrSize));
+      canvas.restore();
+
+      // 8. ESCUDO CENTRAL DEL LOGO CON ANILLO DEGRADADO
+      const double badgeSize = 104;
+      final Offset badgeCenter = Offset(qrX + qrSize / 2, qrY + qrSize / 2);
+
+      // Sombra
+      canvas.drawCircle(
+        badgeCenter,
+        badgeSize / 2 + 6,
+        Paint()
+          ..color = Colors.black.withOpacity(0.20)
+          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 10),
+      );
+
+      // Base blanca
+      canvas.drawCircle(
+        badgeCenter,
+        badgeSize / 2,
+        Paint()..color = Colors.white,
+      );
+
+      // Anillo de color degradado
+      canvas.drawCircle(
+        badgeCenter,
+        badgeSize / 2 - 2,
+        Paint()
+          ..shader = ui.Gradient.linear(
+            Offset(badgeCenter.dx - badgeSize, badgeCenter.dy),
+            Offset(badgeCenter.dx + badgeSize, badgeCenter.dy),
+            [const Color(0xFF0052D4), const Color(0xFF00DF89)],
+          )
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 4.0,
+      );
+
+      // Imagen del logo
+      const double innerLogoSize = 84;
+      final double logoX = badgeCenter.dx - innerLogoSize / 2;
+      final double logoY = badgeCenter.dy - innerLogoSize / 2;
+
+      if (imgLogoNegocio != null) {
+        canvas.save();
+        canvas.clipPath(
+          Path()..addOval(
+            Rect.fromLTWH(logoX, logoY, innerLogoSize, innerLogoSize),
+          ),
+        );
+        canvas.drawImageRect(
+          imgLogoNegocio,
+          Rect.fromLTWH(
+            0,
+            0,
+            imgLogoNegocio.width.toDouble(),
+            imgLogoNegocio.height.toDouble(),
+          ),
+          Rect.fromLTWH(logoX, logoY, innerLogoSize, innerLogoSize),
+          Paint(),
+        );
+        canvas.restore();
+      } else {
+        if (imgBoxi != null) {
+          canvas.drawImageRect(
+            imgBoxi,
+            Rect.fromLTWH(
+              0,
+              0,
+              imgBoxi.width.toDouble(),
+              imgBoxi.height.toDouble(),
+            ),
+            Rect.fromLTWH(
+              logoX + 8,
+              logoY + 8,
+              innerLogoSize - 16,
+              innerLogoSize - 16,
+            ),
+            Paint(),
+          );
+        }
+      }
+
+      // 9. NOMBRE DEL NEGOCIO GIGANTE (TAMAÑO 56)
+      final tpName = TextPainter(
+        text: TextSpan(
+          text: _nombreNegocio.toUpperCase(),
+          style: const TextStyle(
+            color: Color(0xFF0052D4), // Azul eléctrico potente
+            fontSize: 56, // 🔥 LETRAS GIGANTES Y FÁCILES DE LEER
+            fontWeight: FontWeight.w900,
+            letterSpacing: 2.5,
+          ),
+        ),
+        textDirection: TextDirection.ltr,
+        maxLines: 1,
+      )..layout(maxWidth: cardW - 40);
+
+      tpName.paint(
+        canvas,
+        Offset((width - tpName.width) / 2, qrY + qrSize + 18),
+      );
+
+      // 10. INSTRUCCIÓN CLARA Y GRANDE (TAMAÑO 24)
+      final tpSub = TextPainter(
+        text: const TextSpan(
+          text: "📸 ¡Escanea con tu cámara y pide aquí! 🚀",
+          style: TextStyle(
+            color: Color(0xFF7928CA), // Púrpura vivo
+            fontSize: 24, // 🔥 TAMAÑO 24 (ANTES 16)
+            fontWeight: FontWeight.w900,
+            letterSpacing: 0.5,
+          ),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      tpSub.paint(canvas, Offset((width - tpSub.width) / 2, qrY + qrSize + 84));
+
+      // Línea divisoria elegante
+      canvas.drawLine(
+        Offset(cardRect.left + 70, qrY + qrSize + 124),
+        Offset(cardRect.right - 70, qrY + qrSize + 124),
+        Paint()
+          ..color = const Color(0xFFE2E8F0)
+          ..strokeWidth = 2,
+      );
+
+      // 11. PIE DE PÁGINA 100% CENTRADO MATEMÁTICAMENTE
+      final tpFooter = TextPainter(
+        text: const TextSpan(
+          text: "Catálogo creado con Boxi · Tu sistema de ventas",
+          style: TextStyle(
+            color: ui.Color.fromARGB(255, 7, 57, 38), // Verde esmeralda sólido
+            fontSize: 19,
+            fontWeight: FontWeight.w900,
+            letterSpacing: 0.5,
+          ),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout();
+
+      double footerY = qrY + qrSize + 138;
+      double boxiSize = 32;
+      double spacing = 10;
+
+      // Medición exacta: Ancho del icono + espacio + ancho real del texto
+      double footerTotalW =
+          (imgBoxi != null ? (boxiSize + spacing) : 0) + tpFooter.width;
+      double footerStartX = (width - footerTotalW) / 2; // Centro perfecto
+
+      if (imgBoxi != null) {
+        canvas.drawImageRect(
+          imgBoxi,
+          Rect.fromLTWH(
+            0,
+            0,
+            imgBoxi.width.toDouble(),
+            imgBoxi.height.toDouble(),
+          ),
+          Rect.fromLTWH(
+            footerStartX,
+            footerY + (tpFooter.height - boxiSize) / 2,
+            boxiSize,
+            boxiSize,
+          ),
+          Paint(),
+        );
+      }
+
+      double textX = imgBoxi != null
+          ? (footerStartX + boxiSize + spacing)
+          : footerStartX;
+      tpFooter.paint(canvas, Offset(textX, footerY));
+
+      // 12. EXPORTAR Y COMPARTIR
+      final picture = recorder.endRecording();
+      final img = await picture.toImage(width.toInt(), height.toInt());
+      final byteData = await img.toByteData(format: ui.ImageByteFormat.png);
+
+      final tempDir = await getTemporaryDirectory();
+      final file = File(
+        '${tempDir.path}/catalogo_qr_${DateTime.now().millisecondsSinceEpoch}.png',
+      );
+      await file.writeAsBytes(byteData!.buffer.asUint8List(), flush: true);
+
+      if (mounted) Navigator.pop(context);
+      await Future.delayed(const Duration(milliseconds: 300));
+
+      await Share.shareXFiles(
+        [XFile(file.path, mimeType: 'image/png')],
+        text:
+            "🛍️ ¡Visita el catálogo online y haz tus pedidos al instante! 👇\n$linkCatalogo",
+      );
+    } catch (e) {
+      if (mounted) {
+        Navigator.pop(context);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text("Error al generar tarjeta QR: $e")),
+        );
+      }
+    }
   }
 
   Future<void> _generarYCompartirPdfCatalogo() async {
@@ -2822,6 +3383,8 @@ class _PantallaPrincipalState extends State<PantallaPrincipal>
         double pOriginal = (p['precio_venta'] as num?)?.toDouble() ?? 0.0;
         double pFinal = pOriginal - (pOriginal * (descVal / 100));
 
+        final user = FirebaseAuth.instance.currentUser;
+
         if (descVal > 0) {
           String? vencOferta = formatearVencimientoDescuento(
             p['fecha_fin_descuento'],
@@ -2838,7 +3401,14 @@ class _PantallaPrincipalState extends State<PantallaPrincipal>
           sb.writeln("• *$nombre*");
           sb.writeln(" ↳ Precio: *${formatMoney(pFinal)}*");
         }
-        sb.writeln(""); 
+
+        // 🔥 LINK DIRECTO PARA CADA PRODUCTO DE LA LISTA
+        if (user != null) {
+          sb.writeln(
+            "   👉 *¡Pedir aquí!:* https://boxi-catalogo.web.app/catalogo/?id=${user.uid}&prod=${p['id']}",
+          );
+        }
+        sb.writeln("");
 
         String imgData = p['foto_path']?.toString() ?? "";
         if (imgData.isNotEmpty) {
@@ -2978,7 +3548,13 @@ class _PantallaPrincipalState extends State<PantallaPrincipal>
 
     double precioOriginal = (p['precio_venta'] as num?)?.toDouble() ?? 0.0;
     double costo = (p['precio_compra'] as num?)?.toDouble() ?? 0.0;
-    double descPct = (p['descuento'] as num?)?.toDouble() ?? 0.0;
+
+    // 🔥 Usamos el escudo para verificar si el descuento ya venció
+    double descPct = obtenerDescuentoVigente(
+      p['descuento'],
+      p['fecha_fin_descuento'],
+    );
+
     double precioFinal = precioOriginal - (precioOriginal * (descPct / 100));
     bool generaPerdida = descPct > 0 && precioFinal < costo;
     final bool isOscuro = Theme.of(context).brightness == Brightness.dark;
@@ -3091,6 +3667,43 @@ class _PantallaPrincipalState extends State<PantallaPrincipal>
                             fontWeight: FontWeight.bold,
                             fontSize: 13,
                           ),
+                        ),
+                      ),
+                    ),
+
+                  // 🔥 AVISO FLOTANTE SOBRE LA IMAGEN EN EL OJITO
+                  if (imagenAProcesar != null)
+                    Positioned(
+                      bottom: 12,
+                      right: 12,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 5,
+                        ),
+                        decoration: BoxDecoration(
+                          color: Colors.black.withOpacity(0.65),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: Colors.white24),
+                        ),
+                        child: const Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              Icons.zoom_in,
+                              color: Colors.cyanAccent,
+                              size: 14,
+                            ),
+                            SizedBox(width: 4),
+                            Text(
+                              "Toca para hacer zoom",
+                              style: TextStyle(
+                                color: Colors.white,
+                                fontSize: 10,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                          ],
                         ),
                       ),
                     ),
@@ -3319,22 +3932,39 @@ class _PantallaPrincipalState extends State<PantallaPrincipal>
       }
       
       double precioOriginal = (p['precio_venta'] as num?)?.toDouble() ?? 0.0;
-      double descPct = (p['descuento'] as num?)?.toDouble() ?? 0.0;
+
+      // 🔥 Validación estricta: Si el descuento ya venció, se descarta y toma 0.0
+      double descPct = obtenerDescuentoVigente(
+        p['descuento'],
+        p['fecha_fin_descuento'],
+      );
+
       double precioFinal = precioOriginal - (precioOriginal * (descPct / 100));
 
-      if (descPct > 0) {
-        String? vencOferta = formatearVencimientoDescuento(
-          p['fecha_fin_descuento'],
-          corto: false,
-        );
-        text += "\n❌ Antes: ~\$${precioOriginal.toStringAsFixed(0)}~";
-        text +=
-            "\n🔥 *AHORA: \$${precioFinal.toStringAsFixed(0)}* (-${_formatDesc(descPct)}%)";
-        if (vencOferta != null) {
-          text += "\n⏳ *Oferta válida $vencOferta*";
+      if (precioOriginal > 0) {
+        if (descPct > 0) {
+          String? vencOferta = formatearVencimientoDescuento(
+            p['fecha_fin_descuento'],
+            corto: false,
+          );
+          text += "\n❌ Antes: ~\$${precioOriginal.toStringAsFixed(0)}~";
+          text +=
+              "\n🔥 *AHORA: \$${precioFinal.toStringAsFixed(0)}* (-${_formatDesc(descPct)}%)";
+          if (vencOferta != null) {
+            text += "\n⏳ *Oferta válida $vencOferta*";
+          }
+        } else {
+          text += "\n💰 *Precio: \$${precioFinal.toStringAsFixed(0)}*";
         }
-      } else {
-        text += "\n💰 *Precio: \$${precioFinal.toStringAsFixed(0)}*";
+      }
+      // 🔥 Si el precio es 0 o menor, no agregamos absolutamente nada de texto ni saltos de línea aquí.
+
+      // 🔥 LINK DIRECTO CON COMPRA EN 1-CLIC (Sin espacios dobles)
+      final user = FirebaseAuth.instance.currentUser;
+      if (user != null) {
+        text = text.trim(); // 👈 Elimina cualquier salto de línea sobrante
+        text +=
+            "\n\n🛍️ *¡LO QUIERO! Pídelo aquí:*\nhttps://boxi-catalogo.web.app/catalogo/?id=${user.uid}&prod=${p['id']}";
       }
       final List<Map<String, dynamic>> fotosDb = [];
       String varStr = p['variantes']?.toString() ?? "";
@@ -4136,13 +4766,29 @@ class _PantallaPrincipalState extends State<PantallaPrincipal>
     IconButton(icon: Icon(icon, size: 22, color: color), onPressed: onTap, constraints: const BoxConstraints(), padding: const EdgeInsets.all(4));
 
   Widget _buildPieCarrito() {
-    double totalCalculado = carrito.fold(0, (sum, i) {
+    // 1. Primero calculamos el subtotal bruto del carrito sin descuento global
+    double subtotalBruto = carrito.fold(0, (sum, i) {
       double precio = (i['precio_venta'] as num).toDouble();
       bool esDom = i['es_domicilio'] == true;
-      double desc = esDom ? 0 : (_aplicarDescuentoGlobal ? _descuentoGlobalPct : (i['descuento'] ?? 0).toDouble());
+      // Si hay descuento global en dinero, ignoramos el descuento por ítem para aplicarlo al total
+      double desc =
+          (esDom || (_aplicarDescuentoGlobal && _descuentoGlobalPct < 0))
+          ? 0
+          : (_aplicarDescuentoGlobal
+                ? _descuentoGlobalPct
+                : (i['descuento'] ?? 0).toDouble());
       double precioFinal = precio - (precio * (desc / 100));
       return sum + (precioFinal * (i['cantidad'] as num).toDouble());
     });
+
+    // 2. Si el descuento global es en dinero fijo (viene negativo), se lo restamos directamente al total final
+    double totalCalculado = subtotalBruto;
+    if (_aplicarDescuentoGlobal && _descuentoGlobalPct < 0) {
+      double montoDescuentoFijo = _descuentoGlobalPct
+          .abs(); // Lo volvemos positivo para restar
+      totalCalculado = subtotalBruto - montoDescuentoFijo;
+      if (totalCalculado < 0) totalCalculado = 0; // Evita totales negativos
+    }
     return Container(
       padding: const EdgeInsets.all(12), 
       decoration: BoxDecoration(
@@ -6839,7 +7485,7 @@ class _DialogoDescuentoCart extends StatefulWidget {
 
 class _DialogoDescuentoCartState extends State<_DialogoDescuentoCart> {
   late bool _globalActivo;
-  bool _modoDineroGlobal = false;
+  bool _modoDineroGlobal = false; // false = %, true = $
   final TextEditingController _globalCtrl = TextEditingController();
 
   final Map<String, TextEditingController> _cantCtrls = {};
@@ -6878,7 +7524,7 @@ class _DialogoDescuentoCartState extends State<_DialogoDescuentoCart> {
       String id = item['cart_id']?.toString() ?? "sin_id";
       _cantCtrls[id] = TextEditingController(text: "${item['cantidad']}");
       _valCtrls[id] = TextEditingController(text: _fmtExact(descAMostrar));
-      _modoDineroInd[id] = false; // Por defecto inicia en porcentaje
+      _modoDineroInd[id] = false;
     }
   }
 
@@ -6926,394 +7572,693 @@ class _DialogoDescuentoCartState extends State<_DialogoDescuentoCart> {
     }
 
     return Container(
+      constraints: BoxConstraints(
+        maxHeight: MediaQuery.of(context).size.height * 0.85,
+      ),
       decoration: BoxDecoration(
         color: Theme.of(context).cardColor,
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(30)),
-      ),
-      padding: EdgeInsets.only(
-        bottom: MediaQuery.of(context).viewInsets.bottom + 20,
-        left: 20,
-        right: 20,
-        top: 20,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
       ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
+          // 🎨 CABECERA AZUL PRÉMIUM
           Container(
-            width: 50,
-            height: 5,
-            decoration: BoxDecoration(
-              color: isOscuro ? Colors.white24 : Colors.grey[600],
-              borderRadius: BorderRadius.circular(10),
-            ),
-          ),
-          const SizedBox(height: 15),
-          Text(
-            "GESTIONAR DESCUENTOS",
-            style: TextStyle(
-              fontSize: 18,
-              fontWeight: FontWeight.bold,
-              color: isOscuro ? Colors.white : Colors.black,
-            ),
-          ),
-          SwitchListTile(
-            title: Text(
-              "Descuento Global",
-              style: TextStyle(
-                fontSize: 14,
-                fontWeight: FontWeight.bold,
-                color: isOscuro ? Colors.white : Colors.black,
+            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 18),
+            decoration: const BoxDecoration(
+              gradient: LinearGradient(
+                colors: [Color(0xFF0D47A1), Color(0xFF1976D2)],
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
               ),
+              borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
             ),
-            value: _globalActivo,
-            activeColor: Colors.orangeAccent,
-            onChanged: (v) => setState(() => _globalActivo = v),
-          ),
-          if (_globalActivo) ...[
-            Row(
+            child: Row(
               children: [
-                Expanded(
-                  child: TextField(
-                    controller: _globalCtrl,
-                    onChanged: (v) => setState(() {}),
-                    keyboardType: const TextInputType.numberWithOptions(
-                      decimal: true,
-                    ),
-                    style: TextStyle(
-                      color: isOscuro ? Colors.white : Colors.black,
-                    ),
-                    decoration: InputDecoration(
-                      labelText: _modoDineroGlobal
-                          ? "Monto a descontar (\$)"
-                          : "Porcentaje a descontar (%)",
-                      labelStyle: TextStyle(
-                        color: isOscuro ? Colors.white70 : Colors.black54,
-                      ),
-                      border: const OutlineInputBorder(),
-                      prefixText: _modoDineroGlobal ? "\$ " : null,
-                      suffixText: !_modoDineroGlobal ? "%" : null,
-                      suffixStyle: TextStyle(
-                        color: isOscuro ? Colors.white70 : Colors.black54,
-                      ),
-                    ),
+                Container(
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withOpacity(0.2),
+                    shape: BoxShape.circle,
+                  ),
+                  child: const Icon(
+                    Icons.percent_rounded,
+                    color: Colors.white,
+                    size: 24,
                   ),
                 ),
-                const SizedBox(width: 10),
-                ChoiceChip(
-                  label: const Text("%"),
-                  selected: !_modoDineroGlobal,
-                  onSelected: (v) => setState(() => _modoDineroGlobal = !v),
+                const SizedBox(width: 12),
+                const Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        "Gestión de Descuentos",
+                        style: TextStyle(
+                          fontWeight: FontWeight.w900,
+                          fontSize: 17,
+                          color: Colors.white,
+                        ),
+                      ),
+                      SizedBox(height: 2),
+                      Text(
+                        "Aplica rebajas globales o por producto",
+                        style: TextStyle(color: Colors.white70, fontSize: 11),
+                      ),
+                    ],
+                  ),
                 ),
-                const SizedBox(width: 5),
-                ChoiceChip(
-                  label: const Text("\$"),
-                  selected: _modoDineroGlobal,
-                  onSelected: (v) => setState(() => _modoDineroGlobal = v),
+                IconButton(
+                  icon: const Icon(Icons.close_rounded, color: Colors.white70),
+                  onPressed: () => Navigator.pop(context),
                 ),
               ],
             ),
-            if (perdidaGlobal)
-              const Padding(
-                padding: EdgeInsets.only(top: 8),
-                child: Text(
-                  "⚠️ Este descuento genera pérdidas en uno o más productos.",
-                  style: TextStyle(
-                    color: Colors.redAccent,
-                    fontSize: 11,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-              ),
-          ] else
-            Flexible(
-              child: ListView(
-                shrinkWrap: true,
-                children: widget.carritoActual.where((i) => i['es_domicilio'] != true).map((
-                  item,
-                ) {
-                  String id = item['cart_id']?.toString() ?? "sin_id";
+          ),
 
-                  var original = widget.productosOriginales.firstWhere(
-                    (p) => p['id'] == item['id'],
-                    orElse: () => <String, dynamic>{},
-                  );
-                  double descOriginal = original.isNotEmpty
-                      ? (original['descuento'] ?? 0).toDouble()
-                      : 0.0;
-                  bool tieneDescInventario = descOriginal > 0;
-
-                  double precioVenta = (item['precio_venta'] as num).toDouble();
-                  double pctCalculado = tieneDescInventario
-                      ? descOriginal
-                      : _obtenerPctEfectivo(item, id);
-                  double precioCalculado =
-                      precioVenta - (precioVenta * (pctCalculado / 100));
-                  bool perdidaInd = _generaPerdida(item, pctCalculado);
-
-                  return Card(
-                    color: isOscuro
-                        ? (tieneDescInventario
-                              ? Colors.white.withOpacity(0.04)
-                              : Colors.white.withOpacity(0.08))
-                        : (tieneDescInventario
-                              ? Colors.grey.shade100
-                              : Colors.white),
-                    elevation: isOscuro ? 0 : 2,
-                    margin: const EdgeInsets.symmetric(vertical: 6),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12),
-                      side: BorderSide(
-                        color: isOscuro ? Colors.white10 : Colors.transparent,
+          Expanded(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(20, 20, 20, 10),
+              physics: const BouncingScrollPhysics(),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  // 🎛️ SELECTOR MODO GLOBAL VS INDIVIDUAL
+                  Container(
+                    decoration: BoxDecoration(
+                      color: isOscuro
+                          ? Colors.white.withOpacity(0.04)
+                          : Colors.grey.shade100,
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(
+                        color: isOscuro ? Colors.white10 : Colors.grey.shade300,
                       ),
                     ),
-                    child: ListTile(
-                      contentPadding: const EdgeInsets.all(12),
+                    child: SwitchListTile(
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 4,
+                      ),
                       title: Text(
-                        item['nombre'],
+                        _globalActivo
+                            ? "Modo: Descuento Global Activo"
+                            : "Modo: Descuentos Individuales",
                         style: TextStyle(
                           fontSize: 13,
-                          fontWeight: FontWeight.bold,
-                          color: isOscuro ? Colors.white : Colors.black87,
+                          fontWeight: FontWeight.w900,
+                          color: _globalActivo
+                              ? Colors.orange.shade800
+                              : (isOscuro ? Colors.white : Colors.black87),
                         ),
                       ),
-                      subtitle: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const SizedBox(height: 8),
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              Text(
-                                "Precio base: \$${precioVenta.toStringAsFixed(0)}",
-                                style: TextStyle(
-                                  fontSize: 11,
-                                  color: isOscuro
-                                      ? Colors.white38
-                                      : Colors.grey,
-                                  decoration: pctCalculado > 0
-                                      ? TextDecoration.lineThrough
-                                      : null,
-                                ),
+                      subtitle: const Text(
+                        "Aplica a todos los artículos del carrito",
+                        style: TextStyle(fontSize: 11, color: Colors.grey),
+                      ),
+                      value: _globalActivo,
+                      activeColor: Colors.orangeAccent,
+                      onChanged: (v) => setState(() => _globalActivo = v),
+                    ),
+                  ),
+
+                  const SizedBox(height: 18),
+
+                  if (_globalActivo) ...[
+                    // CAMPOS DESCUENTO GLOBAL
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: _globalCtrl,
+                            onChanged: (v) => setState(() {}),
+                            keyboardType: const TextInputType.numberWithOptions(
+                              decimal: true,
+                            ),
+                            style: TextStyle(
+                              color: isOscuro ? Colors.white : Colors.black,
+                              fontWeight: FontWeight.bold,
+                            ),
+                            decoration: InputDecoration(
+                              labelText: _modoDineroGlobal
+                                  ? "Monto a descontar (\$)"
+                                  : "Porcentaje global (%)",
+                              labelStyle: TextStyle(
+                                color: isOscuro
+                                    ? Colors.white70
+                                    : Colors.black54,
                               ),
-                              Text(
-                                "Cobro: \$${precioCalculado.toStringAsFixed(0)}",
-                                style: TextStyle(
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w900,
-                                  color: isOscuro
-                                      ? Colors.cyanAccent
-                                      : const Color(0xFF0D47A1),
-                                ),
+                              border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(14),
                               ),
-                            ],
+                              prefixText: _modoDineroGlobal ? "\$ " : null,
+                              suffixText: !_modoDineroGlobal ? "%" : null,
+                              // 🔥 BOTÓN "X" PARA LIMPIAR EL DESCUENTO GLOBAL INSTANTÁNEAMENTE
+                              suffixIcon: IconButton(
+                                icon: const Icon(
+                                  Icons.close_rounded,
+                                  size: 18,
+                                  color: Colors.grey,
+                                ),
+                                tooltip: "Limpiar descuento global",
+                                onPressed: () {
+                                  setState(() {
+                                    _globalCtrl.clear();
+                                  });
+                                },
+                              ),
+                            ),
                           ),
-                          const Divider(height: 16),
-                          if (tieneDescInventario)
-                            Container(
-                              padding: const EdgeInsets.all(6),
-                              decoration: BoxDecoration(
-                                color: Colors.orange.withOpacity(0.1),
-                                borderRadius: BorderRadius.circular(8),
-                              ),
+                        ),
+                        const SizedBox(width: 12),
+                        ToggleButtons(
+                          isSelected: [!_modoDineroGlobal, _modoDineroGlobal],
+                          onPressed: (idx) =>
+                              setState(() => _modoDineroGlobal = idx == 1),
+                          borderRadius: BorderRadius.circular(12),
+                          constraints: const BoxConstraints(
+                            minWidth: 42,
+                            minHeight: 48,
+                          ),
+                          children: const [
+                            Text(
+                              "%",
+                              style: TextStyle(fontWeight: FontWeight.bold),
+                            ),
+                            Text(
+                              "\$",
+                              style: TextStyle(fontWeight: FontWeight.bold),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                    if (perdidaGlobal)
+                      Container(
+                        margin: const EdgeInsets.only(top: 12),
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: Colors.red.withOpacity(0.1),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: const Row(
+                          children: [
+                            Icon(
+                              Icons.warning_amber_rounded,
+                              color: Colors.redAccent,
+                              size: 18,
+                            ),
+                            SizedBox(width: 8),
+                            Expanded(
                               child: Text(
-                                "🏷️ Descuento fijado desde inventario: ${_fmtExact(descOriginal)}%",
-                                style: const TextStyle(
-                                  color: Colors.orangeAccent,
+                                "⚠️ Este descuento genera pérdidas en uno o más productos.",
+                                style: TextStyle(
+                                  color: Colors.redAccent,
                                   fontSize: 11,
                                   fontWeight: FontWeight.bold,
                                 ),
                               ),
-                            )
-                          else
-                            Row(
+                            ),
+                          ],
+                        ),
+                      ),
+
+                    const SizedBox(height: 20),
+                    const Align(
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        "VISTA PREVIA EN TIEMPO REAL:",
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.bold,
+                          color: Colors.grey,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+
+                    const SizedBox(height: 20),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        const Text(
+                          "VISTA PREVIA EN TIEMPO REAL:",
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.bold,
+                            color: Colors.grey,
+                          ),
+                        ),
+                        if (_modoDineroGlobal)
+                          Text(
+                            "Descuento prorrateado del total",
+                            style: TextStyle(
+                              fontSize: 10,
+                              fontWeight: FontWeight.bold,
+                              color: isOscuro
+                                  ? Colors.cyanAccent
+                                  : Colors.blue.shade700,
+                            ),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+
+                    // 🔥 LISTA EN TIEMPO REAL DE PRODUCTOS CON EL DESCUENTO GLOBAL APLICADO
+                    ...widget.carritoActual
+                        .where((i) => i['es_domicilio'] != true)
+                        .map((item) {
+                          double pVenta = (item['precio_venta'] as num)
+                              .toDouble();
+                          int cant = (item['cantidad'] as num).toInt();
+                          double subtotalItem = pVenta * cant;
+                          double rawInput =
+                              double.tryParse(_globalCtrl.text) ?? 0;
+
+                          double precioFinalItem = pVenta;
+                          String etiquetaDetalle = "";
+
+                          if (_modoDineroGlobal && rawInput > 0) {
+                            // Cálculo del total bruto del carrito para prorratear el monto fijo
+                            double totalBrutoCarrito = widget.carritoActual
+                                .where((i) => i['es_domicilio'] != true)
+                                .fold(
+                                  0.0,
+                                  (sum, i) =>
+                                      sum +
+                                      ((i['precio_venta'] as num).toDouble() *
+                                          (i['cantidad'] as num).toDouble()),
+                                );
+
+                            if (totalBrutoCarrito > 0) {
+                              double proporcion =
+                                  subtotalItem / totalBrutoCarrito;
+                              double descuentoAsignadoAlItem =
+                                  rawInput * proporcion;
+                              double unitarioRebajado =
+                                  pVenta - (descuentoAsignadoAlItem / cant);
+                              precioFinalItem = unitarioRebajado < 0
+                                  ? 0
+                                  : unitarioRebajado;
+                              etiquetaDetalle =
+                                  "(- \$${descuentoAsignadoAlItem.toStringAsFixed(0)} del total)";
+                            }
+                          } else {
+                            // Modo Porcentaje normal (%)
+                            double pctG = rawInput;
+                            precioFinalItem = pVenta - (pVenta * (pctG / 100));
+                            if (pctG > 0)
+                              etiquetaDetalle =
+                                  "(-${pctG.toStringAsFixed(0)}%)";
+                          }
+
+                          return Container(
+                            margin: const EdgeInsets.only(bottom: 8),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 14,
+                              vertical: 10,
+                            ),
+                            decoration: BoxDecoration(
+                              color: isOscuro
+                                  ? Colors.white.withOpacity(0.03)
+                                  : Colors.grey.shade100,
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(
+                                color: isOscuro
+                                    ? Colors.white10
+                                    : Colors.grey.shade300,
+                              ),
+                            ),
+                            child: Row(
                               children: [
-                                SizedBox(
-                                  width: 60,
-                                  child: _miniInput(
-                                    _cantCtrls[id]!,
-                                    "Cant",
-                                    isOscuro,
-                                  ),
-                                ),
-                                const SizedBox(width: 10),
                                 Expanded(
-                                  child: _miniInput(
-                                    _valCtrls[id]!,
-                                    _modoDineroInd[id] == true
-                                        ? "Monto (\$)"
-                                        : "Desc (%)",
-                                    isOscuro,
-                                    onChanged: (v) => setState(() {}),
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        item['nombre'],
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.bold,
+                                          color: isOscuro
+                                              ? Colors.white
+                                              : Colors.black87,
+                                        ),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                      if (etiquetaDetalle.isNotEmpty &&
+                                          rawInput > 0)
+                                        Text(
+                                          etiquetaDetalle,
+                                          style: TextStyle(
+                                            fontSize: 10,
+                                            color: isOscuro
+                                                ? Colors.cyanAccent
+                                                : Colors.blue.shade700,
+                                            fontWeight: FontWeight.bold,
+                                          ),
+                                        ),
+                                    ],
                                   ),
                                 ),
-                                const SizedBox(width: 8),
-                                ToggleButtons(
-                                  isSelected: [
-                                    !(_modoDineroInd[id] ?? false),
-                                    _modoDineroInd[id] ?? false,
-                                  ],
-                                  onPressed: (index) {
-                                    setState(() {
-                                      _modoDineroInd[id] = index == 1;
-                                    });
-                                  },
-                                  borderRadius: BorderRadius.circular(8),
-                                  constraints: const BoxConstraints(
-                                    minWidth: 32,
-                                    minHeight: 32,
+                                if (!_modoDineroGlobal && rawInput > 0) ...[
+                                  Text(
+                                    "\$${pVenta.toStringAsFixed(0)}",
+                                    style: const TextStyle(
+                                      fontSize: 11,
+                                      color: Colors.grey,
+                                      decoration: TextDecoration.lineThrough,
+                                    ),
                                   ),
-                                  children: const [
-                                    Text(
-                                      "%",
-                                      style: TextStyle(
-                                        fontSize: 12,
-                                        fontWeight: FontWeight.bold,
-                                      ),
-                                    ),
-                                    Text(
-                                      "\$",
-                                      style: TextStyle(
-                                        fontSize: 12,
-                                        fontWeight: FontWeight.bold,
-                                      ),
-                                    ),
-                                  ],
+                                  const SizedBox(width: 8),
+                                ],
+                                Text(
+                                  "\$${precioFinalItem.toStringAsFixed(0)}",
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w900,
+                                    color: isOscuro
+                                        ? Colors.cyanAccent
+                                        : const Color(0xFF0D47A1),
+                                  ),
                                 ),
                               ],
                             ),
-                          if (perdidaInd)
-                            const Padding(
-                              padding: EdgeInsets.only(top: 6),
-                              child: Row(
-                                children: [
-                                  Icon(
-                                    Icons.warning_amber_rounded,
-                                    color: Colors.redAccent,
-                                    size: 14,
-                                  ),
-                                  SizedBox(width: 4),
-                                  Text(
-                                    "Genera pérdida",
+                          );
+                        })
+                        .toList(),
+                  ] else ...[
+                    // LISTA DE PRODUCTOS INDIVIDUALES
+                    const Text(
+                      "ARTÍCULOS EN EL CARRITO",
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.bold,
+                        color: Colors.grey,
+                        letterSpacing: 0.5,
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+
+                    ...widget.carritoActual.where((i) => i['es_domicilio'] != true).map((
+                      item,
+                    ) {
+                      String id = item['cart_id']?.toString() ?? "sin_id";
+
+                      var original = widget.productosOriginales.firstWhere(
+                        (p) => p['id'] == item['id'],
+                        orElse: () => <String, dynamic>{},
+                      );
+                      double descOriginal = original.isNotEmpty
+                          ? (original['descuento'] ?? 0).toDouble()
+                          : 0.0;
+                      bool tieneDescInventario = descOriginal > 0;
+
+                      double precioVenta = (item['precio_venta'] as num)
+                          .toDouble();
+                      double pctCalculado = tieneDescInventario
+                          ? descOriginal
+                          : _obtenerPctEfectivo(item, id);
+                      double precioCalculado =
+                          precioVenta - (precioVenta * (pctCalculado / 100));
+                      bool perdidaInd = _generaPerdida(item, pctCalculado);
+
+                      return Container(
+                        margin: const EdgeInsets.only(bottom: 12),
+                        padding: const EdgeInsets.all(14),
+                        decoration: BoxDecoration(
+                          color: isOscuro
+                              ? Colors.white.withOpacity(0.04)
+                              : Colors.grey.shade50,
+                          borderRadius: BorderRadius.circular(16),
+                          border: Border.all(
+                            color: isOscuro
+                                ? Colors.white10
+                                : Colors.grey.shade200,
+                          ),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    item['nombre'],
                                     style: TextStyle(
-                                      color: Colors.redAccent,
-                                      fontSize: 10,
-                                      fontWeight: FontWeight.bold,
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w900,
+                                      color: isOscuro
+                                          ? Colors.white
+                                          : Colors.black87,
                                     ),
+                                  ),
+                                ),
+                                Text(
+                                  "\$${precioCalculado.toStringAsFixed(0)}",
+                                  style: TextStyle(
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w900,
+                                    color: isOscuro
+                                        ? Colors.cyanAccent
+                                        : const Color(0xFF0D47A1),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 6),
+                            Text(
+                              "Precio base: \$${precioVenta.toStringAsFixed(0)}",
+                              style: TextStyle(
+                                fontSize: 11,
+                                color: isOscuro ? Colors.white54 : Colors.grey,
+                                decoration: pctCalculado > 0
+                                    ? TextDecoration.lineThrough
+                                    : null,
+                              ),
+                            ),
+                            const SizedBox(height: 10),
+
+                            if (tieneDescInventario)
+                              Container(
+                                padding: const EdgeInsets.all(8),
+                                decoration: BoxDecoration(
+                                  color: Colors.orange.withOpacity(0.1),
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                                child: Text(
+                                  "🏷️ Descuento fijado desde inventario: ${_fmtExact(descOriginal)}%",
+                                  style: const TextStyle(
+                                    color: Colors.orangeAccent,
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
+                              )
+                            else
+                              Row(
+                                children: [
+                                  SizedBox(
+                                    width: 70,
+                                    child: TextField(
+                                      controller: _cantCtrls[id],
+                                      keyboardType: TextInputType.number,
+                                      style: TextStyle(
+                                        color: isOscuro
+                                            ? Colors.white
+                                            : Colors.black,
+                                        fontWeight: FontWeight.bold,
+                                      ),
+                                      decoration: InputDecoration(
+                                        labelText: "Cant",
+                                        isDense: true,
+                                        border: OutlineInputBorder(
+                                          borderRadius: BorderRadius.circular(
+                                            10,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: TextField(
+                                      controller: _valCtrls[id],
+                                      onChanged: (v) => setState(() {}),
+                                      keyboardType:
+                                          const TextInputType.numberWithOptions(
+                                            decimal: true,
+                                          ),
+                                      style: TextStyle(
+                                        color: isOscuro
+                                            ? Colors.white
+                                            : Colors.black,
+                                        fontWeight: FontWeight.bold,
+                                      ),
+                                      decoration: InputDecoration(
+                                        labelText: _modoDineroInd[id] == true
+                                            ? "Monto (\$)"
+                                            : "Desc (%)",
+                                        isDense: true,
+                                        border: OutlineInputBorder(
+                                          borderRadius: BorderRadius.circular(
+                                            10,
+                                          ),
+                                        ),
+                                        prefixText: _modoDineroInd[id] == true
+                                            ? "\$ "
+                                            : null,
+                                        // 🔥 BOTÓN "X" PARA QUITAR EL DESCUENTO INSTANTÁNEAMENTE
+                                        suffixIcon: IconButton(
+                                          icon: const Icon(
+                                            Icons.close_rounded,
+                                            size: 16,
+                                            color: Colors.grey,
+                                          ),
+                                          tooltip: "Quitar descuento",
+                                          onPressed: () {
+                                            setState(() {
+                                              _valCtrls[id]?.text = "";
+                                            });
+                                          },
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  ToggleButtons(
+                                    isSelected: [
+                                      !(_modoDineroInd[id] ?? false),
+                                      _modoDineroInd[id] ?? false,
+                                    ],
+                                    onPressed: (idx) => setState(
+                                      () => _modoDineroInd[id] = idx == 1,
+                                    ),
+                                    borderRadius: BorderRadius.circular(10),
+                                    constraints: const BoxConstraints(
+                                      minWidth: 36,
+                                      minHeight: 38,
+                                    ),
+                                    children: const [
+                                      Text(
+                                        "%",
+                                        style: TextStyle(
+                                          fontWeight: FontWeight.bold,
+                                        ),
+                                      ),
+                                      Text(
+                                        "\$",
+                                        style: TextStyle(
+                                          fontWeight: FontWeight.bold,
+                                        ),
+                                      ),
+                                    ],
                                   ),
                                 ],
                               ),
-                            ),
-                        ],
-                      ),
-                    ),
-                  );
-                }).toList(),
+                            if (perdidaInd)
+                              const Padding(
+                                padding: EdgeInsets.only(top: 6),
+                                child: Text(
+                                  "⚠️ Este descuento genera pérdida.",
+                                  style: TextStyle(
+                                    color: Colors.redAccent,
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                      );
+                    }).toList(),
+                  ],
+                ],
               ),
             ),
-          const SizedBox(height: 20),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(
-              backgroundColor: perdidaGlobal
-                  ? Colors.red
-                  : (isOscuro
-                        ? Colors.cyanAccent.shade700
-                        : const Color(0xFF0D47A1)),
-              minimumSize: const Size(double.infinity, 50),
-              shape: const StadiumBorder(),
+          ),
+
+          // 🔘 BOTÓN INFERIOR DE ACCIÓN
+          Padding(
+            padding: EdgeInsets.fromLTRB(
+              20,
+              10,
+              20,
+              MediaQuery.of(context).viewInsets.bottom + 20,
             ),
-            onPressed: () {
-              List<Map<String, dynamic>> resIndividuales = [];
-              double pctGlobalFinal = 0.0;
+            child: ElevatedButton(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: perdidaGlobal
+                    ? Colors.red
+                    : (isOscuro
+                          ? Colors.cyanAccent.shade700
+                          : const Color(0xFF0D47A1)),
+                foregroundColor: isOscuro && !perdidaGlobal
+                    ? Colors.black
+                    : Colors.white,
+                minimumSize: const Size(double.infinity, 50),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(16),
+                ),
+                elevation: 3,
+              ),
+              onPressed: () {
+                List<Map<String, dynamic>> resIndividuales = [];
+                double valorGlobalFinal = 0.0;
 
-              if (_globalActivo) {
-                double rawInput = double.tryParse(_globalCtrl.text) ?? 0;
-                if (_modoDineroGlobal) {
-                  // Si fue en dinero, calculamos el porcentaje promedio representativo
-                  double totalBruto = widget.carritoActual
-                      .where((i) => i['es_domicilio'] != true)
-                      .fold(
-                        0.0,
-                        (sum, i) =>
-                            sum +
-                            ((i['precio_venta'] as num).toDouble() *
-                                (i['cantidad'] as num).toDouble()),
-                      );
-                  pctGlobalFinal = totalBruto > 0
-                      ? (rawInput / totalBruto) * 100
-                      : 0.0;
+                if (_globalActivo) {
+                  double rawInput = double.tryParse(_globalCtrl.text) ?? 0;
+                  if (_modoDineroGlobal) {
+                    // 🔥 SI ES DINERO ($), MANDAMOS EL MONTO NEGATIVO PARA QUE LA PANTALLA PRINCIPAL SEPA QUE ES UN DESCUENTO FIJO EN EFECTIVO
+                    valorGlobalFinal = -rawInput;
+                  } else {
+                    valorGlobalFinal = rawInput; // Porcentaje normal
+                  }
                 } else {
-                  pctGlobalFinal = rawInput;
-                }
-              } else {
-                for (var item in widget.carritoActual) {
-                  String id = item['cart_id']?.toString() ?? "sin_id";
-                  if (item['es_domicilio'] == true) continue;
+                  for (var item in widget.carritoActual) {
+                    String id = item['cart_id']?.toString() ?? "sin_id";
+                    if (item['es_domicilio'] == true) continue;
 
-                  var original = widget.productosOriginales.firstWhere(
-                    (p) => p['id'] == item['id'],
-                    orElse: () => <String, dynamic>{},
-                  );
-                  double descOriginal = original.isNotEmpty
-                      ? (original['descuento'] ?? 0).toDouble()
-                      : 0.0;
-                  if (descOriginal > 0)
-                    continue; // Si ya tiene de inventario, se respeta intacto
+                    var original = widget.productosOriginales.firstWhere(
+                      (p) => p['id'] == item['id'],
+                      orElse: () => <String, dynamic>{},
+                    );
+                    double descOriginal = original.isNotEmpty
+                        ? (original['descuento'] ?? 0).toDouble()
+                        : 0.0;
+                    if (descOriginal > 0) continue;
 
-                  int c = int.tryParse(_cantCtrls[id]?.text ?? "0") ?? 0;
-                  double pctEquivalente = _obtenerPctEfectivo(item, id);
+                    int c = int.tryParse(_cantCtrls[id]?.text ?? "0") ?? 0;
+                    double pctEquivalente = _obtenerPctEfectivo(item, id);
 
-                  if (c > 0 && pctEquivalente > 0) {
-                    resIndividuales.add({
-                      'cart_id': id,
-                      'qty': c,
-                      'desc': pctEquivalente,
-                    });
+                    if (c > 0 && pctEquivalente > 0) {
+                      resIndividuales.add({
+                        'cart_id': id,
+                        'qty': c,
+                        'desc': pctEquivalente,
+                      });
+                    }
                   }
                 }
-              }
-              widget.onAplicar(resIndividuales, _globalActivo, pctGlobalFinal);
-              Navigator.pop(context);
-            },
-            child: Text(
-              perdidaGlobal ? "GUARDAR CON PÉRDIDAS" : "CONFIRMAR",
-              style: TextStyle(
-                color: isOscuro ? Colors.black : Colors.white,
-                fontWeight: FontWeight.bold,
+                widget.onAplicar(
+                  resIndividuales,
+                  _globalActivo,
+                  valorGlobalFinal,
+                );
+                Navigator.pop(context);
+              },
+              child: Text(
+                perdidaGlobal ? "GUARDAR CON PÉRDIDAS" : "APLICAR DESCUENTOS",
+                style: const TextStyle(
+                  fontWeight: FontWeight.w900,
+                  fontSize: 13,
+                  letterSpacing: 0.5,
+                ),
               ),
             ),
           ),
         ],
-      ),
-    );
-  }
-
-  Widget _miniInput(
-    TextEditingController ctrl,
-    String label,
-    bool isOscuro, {
-    Function(String)? onChanged,
-  }) {
-    return TextField(
-      controller: ctrl,
-      onChanged: onChanged,
-      keyboardType: const TextInputType.numberWithOptions(decimal: true),
-      style: TextStyle(
-        fontSize: 14,
-        color: isOscuro ? Colors.white : Colors.black,
-      ),
-      decoration: InputDecoration(
-        labelText: label,
-        labelStyle: TextStyle(
-          fontSize: 12,
-          color: isOscuro ? Colors.white60 : Colors.black54,
-        ),
-        isDense: true,
-        contentPadding: const EdgeInsets.symmetric(vertical: 8, horizontal: 10),
-        enabledBorder: UnderlineInputBorder(
-          borderSide: BorderSide(
-            color: isOscuro ? Colors.white24 : Colors.black12,
-          ),
-        ),
       ),
     );
   }

@@ -507,99 +507,147 @@ class _PantallaInventarioState extends State<PantallaInventario>
         double precioCompra = (p['precio_compra'] ?? 0).toDouble();
         double precioBase = (p['precio_venta'] ?? 0).toDouble();
         double precioFinal = descuentoPct > 0 ? precioBase - (precioBase * descuentoPct / 100) : precioBase;
-
         Widget widgetImagen(bool esLista) {
           return InkWell(
-            onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => PantallaDetalleProducto(producto: p))),
+            onTap: () => Navigator.push(
+              context,
+              MaterialPageRoute(
+                builder: (_) => PantallaDetalleProducto(producto: p),
+              ),
+            ),
             child: SizedBox(
               width: esLista ? 115 * factorTexto : double.infinity,
               height: double.infinity,
               child: Stack(
                 fit: StackFit.expand,
                 children: [
-                  estaInactivo 
-                    ? ColorFiltered(
-                        colorFilter: const ColorFilter.mode(Colors.grey, BlendMode.saturation),
-                        child: ImagenInventario(
-                          key: ValueKey('img_${p['id']}_${p['foto_path']}_${p['ultima_modificacion']}'), 
-                          id: p['id']
-                        ), 
-                      )
-                    : ImagenInventario(
-                        key: ValueKey('img_${p['id']}_${p['foto_path']}_${p['ultima_modificacion']}'), 
-                        id: p['id']
-                      ),
+                  estaInactivo
+                      ? ColorFiltered(
+                          colorFilter: const ColorFilter.mode(
+                            Colors.grey,
+                            BlendMode.saturation,
+                          ),
+                          child: ImagenInventario(
+                            key: ValueKey(
+                              'img_${p['id']}_${p['foto_path']}_${p['ultima_modificacion']}',
+                            ),
+                            id: p['id'],
+                          ),
+                        )
+                      : ImagenInventario(
+                          key: ValueKey(
+                            'img_${p['id']}_${p['foto_path']}_${p['ultima_modificacion']}',
+                          ),
+                          id: p['id'],
+                        ),
                   if (estaInactivo)
-                      Center(
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 4,
-                          ),
-                          decoration: BoxDecoration(
-                            color: Colors.black87,
-                            borderRadius: BorderRadius.circular(5),
-                          ),
-                          child: Text(
-                            'INACTIVO',
-                            style: TextStyle(
-                              color: Colors.white,
-                              fontWeight: FontWeight.bold,
-                              fontSize: 10 * factorTexto,
-                            ),
+                    Center(
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 4,
+                        ),
+                        decoration: BoxDecoration(
+                          color: Colors.black87,
+                          borderRadius: BorderRadius.circular(5),
+                        ),
+                        child: Text(
+                          'INACTIVO',
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontWeight: FontWeight.bold,
+                            fontSize: 10 * factorTexto,
                           ),
                         ),
                       ),
-                    // 🚨 Etiqueta naranja flotante de Vencimiento sobre la foto
-                    if (alimentoVencido ||
-                        alimentoVenceHoy ||
-                        alimentoProximoVencer)
-                      Positioned(
-                        top: 5,
-                        left: 5,
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 6,
-                            vertical: 3,
-                          ),
-                          decoration: BoxDecoration(
-                            color: alimentoVencido
-                                ? Colors.red
-                                : (alimentoVenceHoy
-                                      ? Colors.redAccent.shade700
-                                      : Colors.orange.shade800),
-                            borderRadius: BorderRadius.circular(6),
-                            boxShadow: const [
-                              BoxShadow(color: Colors.black38, blurRadius: 4),
-                            ],
-                          ),
-                          child: Text(
-                            textoBadgeVencimiento,
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontWeight: FontWeight.w900,
-                              fontSize: 9,
-                            ),
+                    ),
+                  // 🚨 Etiqueta naranja flotante de Vencimiento sobre la foto
+                  if (alimentoVencido ||
+                      alimentoVenceHoy ||
+                      alimentoProximoVencer)
+                    Positioned(
+                      top: 5,
+                      left: 5,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 3,
+                        ),
+                        decoration: BoxDecoration(
+                          color: alimentoVencido
+                              ? Colors.red
+                              : (alimentoVenceHoy
+                                    ? Colors.redAccent.shade700
+                                    : Colors.orange.shade800),
+                          borderRadius: BorderRadius.circular(6),
+                          boxShadow: const [
+                            BoxShadow(color: Colors.black38, blurRadius: 4),
+                          ],
+                        ),
+                        child: Text(
+                          textoBadgeVencimiento,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontWeight: FontWeight.w900,
+                            fontSize: 9,
                           ),
                         ),
                       ),
-                    if (descuentoPct > 0)
+                    ),
+                  if (descuentoPct > 0)
                     Positioned(
                       top: 5,
                       left: esLista ? 0 : null,
                       right: esLista ? null : 0,
                       child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 2,
+                        ),
                         decoration: BoxDecoration(
-                            color: Colors.red,
-                            borderRadius: BorderRadius.only(
-                                topRight: Radius.circular(esLista ? 8 : 0),
-                                bottomRight: Radius.circular(esLista ? 8 : 0),
-                                topLeft: Radius.circular(esLista ? 0 : 8),
-                                bottomLeft: Radius.circular(esLista ? 0 : 8))),
-                        child:Text('-${_formatDesc(descuentoPct)}%', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 11)),
+                          color: Colors.red,
+                          borderRadius: BorderRadius.only(
+                            topRight: Radius.circular(esLista ? 8 : 0),
+                            bottomRight: Radius.circular(esLista ? 8 : 0),
+                            topLeft: Radius.circular(esLista ? 0 : 8),
+                            bottomLeft: Radius.circular(esLista ? 0 : 8),
+                          ),
+                        ),
+                        child: Text(
+                          '-${_formatDesc(descuentoPct)}%',
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontWeight: FontWeight.bold,
+                            fontSize: 11,
+                          ),
+                        ),
                       ),
-                    )
+                    ),
+
+                  // 🔥 TEXTO FLOTANTE: Toca para más información
+                  Positioned(
+                    bottom: 6,
+                    right: 6,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 7,
+                        vertical: 3,
+                      ),
+                      decoration: BoxDecoration(
+                        color: Colors.black.withOpacity(0.65),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: Colors.white24),
+                      ),
+                      child: const Text(
+                        "Toca para más info",
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 9,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ),
+                  ),
                 ],
               ),
             ),
@@ -916,8 +964,11 @@ class _PantallaInventarioState extends State<PantallaInventario>
   Widget build(BuildContext context) {
     bool superoLimite = !_esPremium && _prods.length >= 50;
     final bool isOscuro = Theme.of(context).brightness == Brightness.dark;
-    int totalStock = _filtrados.fold(0, (sum, item) => sum + (item['stock'] as int? ?? 0));
-
+    int totalStock = _filtrados.fold(0, (sum, item) {
+      double pVenta = (item['precio_venta'] as num?)?.toDouble() ?? 0.0;
+      if (pVenta <= 0) return sum; // Ignora productos con valor $0
+      return sum + (item['stock'] as int? ?? 0);
+    });
     return Scaffold(
       backgroundColor: isOscuro ? const Color(0xFF0A0A0F) : const Color(0xFFF5F5F5),
       appBar: AppBar(
@@ -2902,9 +2953,20 @@ class _PantallaDetalleProductoState extends State<PantallaDetalleProducto> {
   Future<void> _cargarDatos() async {
     final db = await DBHelper.instance.database;
 
-    final resProd = await db.query('productos', where: 'id = ?', whereArgs: [widget.producto['id']]);
+    final resProd = await db.query(
+      'productos',
+      where: 'id = ?',
+      whereArgs: [widget.producto['id']],
+    );
     if (resProd.isNotEmpty) {
       _prodLocal = Map<String, dynamic>.from(resProd.first);
+
+      // 🔥 Escudo estricto: Si el descuento ya venció, se anula en la vista de detalles
+      double descVigente = obtenerDescuentoVigente(
+        _prodLocal['descuento'],
+        _prodLocal['fecha_fin_descuento'],
+      );
+      _prodLocal['descuento'] = descVigente;
     }
 
     String fotoPrincipal = _prodLocal['foto_path'] ?? '';
@@ -2975,8 +3037,14 @@ class _PantallaDetalleProductoState extends State<PantallaDetalleProducto> {
     
     // Usamos _prodLocal en lugar de widget.producto
     double costo = (_prodLocal['precio_compra'] as num?)?.toDouble() ?? 0.0;
-    double ventaOriginal = (_prodLocal['precio_venta'] as num?)?.toDouble() ?? 0.0;
-    double descuentoPct = (_prodLocal['descuento'] ?? 0).toDouble();
+    double ventaOriginal =
+        (_prodLocal['precio_venta'] as num?)?.toDouble() ?? 0.0;
+
+    // 🔥 Verificación estricta de vigencia para la vista detallada
+    double descuentoPct = obtenerDescuentoVigente(
+      _prodLocal['descuento'],
+      _prodLocal['fecha_fin_descuento'],
+    );
     
     double ventaReal = descuentoPct > 0 ? ventaOriginal - (ventaOriginal * descuentoPct / 100) : ventaOriginal;
     double ganancia = ventaReal - costo;
