@@ -59,6 +59,7 @@ class _CatalogoWebState extends State<CatalogoWeb> {
   String? adminEmail;
   bool _estaCargando = true; 
   bool _enviandoPedido = false;
+  bool _esAdminPremium = true;
 
   // 🔥 CONTROLADORES DE ANIMACIÓN Y SCROLL
   final ScrollController _mainScrollCtrl = ScrollController();
@@ -150,7 +151,47 @@ class _CatalogoWebState extends State<CatalogoWeb> {
         if (datos['negocio'] != null) {
           _negocioData = Map<String, dynamic>.from(datos['negocio']);
           adminEmail = _negocioData?['email'];
-          debugPrint("🚀 [DIAGNOSIS] Negocio cargado: ${_negocioData?['nombre_negocio']}");
+          debugPrint(
+            "🚀 [DIAGNOSIS] Negocio cargado: ${_negocioData?['nombre_negocio']}",
+          );
+
+          // 🛡️ VALIDACIÓN EN TIEMPO REAL: ¿Es Premium o ya venció la suscripción?
+          bool esPrem = _negocioData?['es_premium'] ?? true;
+          bool esDePorVida = _negocioData?['es_de_por_vida'] ?? false;
+          String? fechaVencStr = _negocioData?['fecha_vencimiento'];
+
+          if (!esDePorVida && fechaVencStr != null && fechaVencStr.isNotEmpty) {
+            DateTime? fechaVenc = DateTime.tryParse(fechaVencStr);
+            if (fechaVenc != null && DateTime.now().isAfter(fechaVenc)) {
+              esPrem = false; // Venció la suscripción
+            }
+          }
+
+          // Validación extra consultando Firestore si está disponible
+          try {
+            final userDoc = await FirebaseFirestore.instance
+                .collection('usuarios')
+                .doc(cleanAdminId)
+                .get();
+            if (userDoc.exists) {
+              final uData = userDoc.data();
+              if (uData != null) {
+                if (uData.containsKey('es_premium'))
+                  esPrem = uData['es_premium'] == true;
+                if (uData['es_de_por_vida'] != true &&
+                    uData['fecha_vencimiento'] != null) {
+                  DateTime? dt = DateTime.tryParse(
+                    uData['fecha_vencimiento'].toString(),
+                  );
+                  if (dt != null && DateTime.now().isAfter(dt)) {
+                    esPrem = false;
+                  }
+                }
+              }
+            }
+          } catch (_) {}
+
+          _esAdminPremium = esPrem;
         }
 
         if (datos['categorias'] != null) {
@@ -406,8 +447,15 @@ class _CatalogoWebState extends State<CatalogoWeb> {
 
  @override
   Widget build(BuildContext context) {
+    // 🔥 Si no es Premium, intercepta antes de cargar el catálogo
+    if (!_estaCargando && !_esAdminPremium) {
+      String nombreNeg = _negocioData?['nombre_negocio'] ?? "este negocio";
+      return _pantallaEnActualizacion(nombreNeg);
+    }
+
     final docsFiltrados = _productos.where((p) {
-      bool estaActivo = p['activo'] == null || p['activo'] == true || p['activo'] == 1;
+      bool estaActivo =
+          p['activo'] == null || p['activo'] == true || p['activo'] == 1;
       if (!estaActivo) return false;
 
       String query = busqueda.trim().toLowerCase();
@@ -458,74 +506,47 @@ class _CatalogoWebState extends State<CatalogoWeb> {
     }
     return Scaffold(
       backgroundColor: const Color(0xFFF4F7FA),
-      appBar: AppBar(
-        automaticallyImplyLeading: false, 
-        leading: const SizedBox.shrink(),
-        leadingWidth: 0, 
-        toolbarHeight: estaBuscando ? 80 : 120,
-        backgroundColor: const Color(0xFF0D47A1),
-        elevation: 10,
-        shadowColor: Colors.black38,
-        shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(bottom: Radius.circular(35)),
-        ),
-        flexibleSpace: Container(
-          decoration: const BoxDecoration(
-            borderRadius: BorderRadius.vertical(bottom: Radius.circular(35)),
-            gradient: LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: [Color(0xFF1A237E), Color(0xFF0D47A1), Color(0xFF1976D2)],
-            ),
-          ),
-        ),
-        title: estaBuscando ? _barraBusqueda() : _infoNegocioBanner(),
-        actions: [
-          if (!estaBuscando) ...[
-            IconButton(
-              icon: const Icon(Icons.search, color: Colors.white, size: 26),
-              onPressed: () => setState(() => estaBuscando = true),
-            ),
-            Padding(
-              padding: const EdgeInsets.only(right: 15, left: 5),
-              child: InkWell(
-                onTap: _irABoxi,
-                borderRadius: BorderRadius.circular(12),
-                child: Container(
-                  padding: const EdgeInsets.all(6),
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(12),
-                    boxShadow: [
-                      BoxShadow(color: Colors.black.withOpacity(0.2), blurRadius: 6, offset: const Offset(0, 3))
+      body: _estaCargando
+          ? const Center(
+              child: CircularProgressIndicator(color: Color(0xFF0D47A1)),
+            )
+          : CustomScrollView(
+              controller: _mainScrollCtrl,
+              physics: const BouncingScrollPhysics(),
+              slivers: [
+                // 1. Encabezado principal y banner que se recogen al deslizar
+                SliverToBoxAdapter(
+                  child: Column(
+                    children: [
+                      _construirHeaderCompleto(),
+                      const SizedBox(height: 8),
+                      _bannerDescargaBoxi(),
                     ],
                   ),
-                  child: Image.asset('assets/icon.png', width: 28, height: 28),
                 ),
-              ),
-            ),
-          ]
-        ],
-      ),
 
-      body: Column(
-        children: [
-          const SizedBox(height: 10),
-          _bannerDescargaBoxi(),
-          _barraCategoriasHorizontal(), // 🔥 BARRA DE CATEGORÍAS DESLIZANTE SUPERIOR
-          Expanded(
-            child: _estaCargando
-                ? const Center(
-                    child: CircularProgressIndicator(color: Color(0xFF0D47A1)),
-                  )
-                : LayoutBuilder(builder: (context, constraints) {
-                    int columnas = constraints.maxWidth > 1200 ? 5 : (constraints.maxWidth > 800 ? 3 : 2);
-                    bool esCelular = constraints.maxWidth < 600;
-                    // 🔥 SingleChildScrollView garantiza que todas las llaves existan en memoria para el scroll suave
-                    return SingleChildScrollView(
-                      controller: _mainScrollCtrl,
-                      physics: const BouncingScrollPhysics(),
-                      child: Column(
+                // 2. Barra de categorías fija (pinned) que permanece arriba
+                SliverPersistentHeader(
+                  pinned: true,
+                  delegate: _SliverBarraCategoriasDelegate(
+                    child: Container(
+                      color: const Color(0xFFF4F7FA),
+                      alignment: Alignment.center,
+                      child: _barraCategoriasHorizontal(),
+                    ),
+                  ),
+                ),
+
+                // 3. Cuadrícula de productos y pie de página
+                SliverToBoxAdapter(
+                  child: LayoutBuilder(
+                    builder: (context, constraints) {
+                      int columnas = constraints.maxWidth > 1200
+                          ? 5
+                          : (constraints.maxWidth > 800 ? 3 : 2);
+                      bool esCelular = constraints.maxWidth < 600;
+
+                      return Column(
                         children: [
                           if (docsFiltrados.isEmpty && !_estaCargando)
                             Padding(
@@ -534,37 +555,58 @@ class _CatalogoWebState extends State<CatalogoWeb> {
                                 child: Column(
                                   mainAxisAlignment: MainAxisAlignment.center,
                                   children: [
-                                    const Icon(Icons.storefront_outlined, size: 60, color: Colors.grey),
+                                    const Icon(
+                                      Icons.storefront_outlined,
+                                      size: 60,
+                                      color: Colors.grey,
+                                    ),
                                     const SizedBox(height: 15),
-                                    const Text("No se encontraron productos en este catálogo.", style: TextStyle(color: Colors.grey, fontWeight: FontWeight.bold)),
+                                    const Text(
+                                      "No se encontraron productos en este catálogo.",
+                                      style: TextStyle(
+                                        color: Colors.grey,
+                                        fontWeight: FontWeight.bold,
+                                      ),
+                                    ),
                                     const SizedBox(height: 15),
                                     ElevatedButton.icon(
-                                      onPressed: () => _iniciarCargaProgresiva(),
+                                      onPressed: () =>
+                                          _iniciarCargaProgresiva(),
                                       icon: const Icon(Icons.refresh),
                                       label: const Text("Reintentar cargar"),
-                                    )
+                                    ),
                                   ],
                                 ),
                               ),
                             ),
                           ..._categoriasOrdenadas.map((cat) {
-                            return _construirBloqueCategoria(cat, grupos[cat]!, columnas, esCelular);
+                            return _construirBloqueCategoria(
+                              cat,
+                              grupos[cat]!,
+                              columnas,
+                              esCelular,
+                            );
                           }).toList(),
 
                           _construirBloqueCategoria(
-                            _categoriasOrdenadas.isEmpty ? "" : "Otros Productos", 
-                            grupos['_sin_categoria']!, 
-                            columnas, 
-                            esCelular
+                            _categoriasOrdenadas.isEmpty
+                                ? ""
+                                : "Otros Productos",
+                            grupos['_sin_categoria']!,
+                            columnas,
+                            esCelular,
                           ),
                           if (docsFiltrados.isNotEmpty) _boxiFooter(),
+                          const SizedBox(
+                            height: 90,
+                          ), // Espacio inferior para el botón de pedido flotante
                         ],
-                      ),
-                    );
-                  }),
-          ),
-        ],
-      ),
+                      );
+                    },
+                  ),
+                ),
+              ],
+            ),
 
       floatingActionButtonLocation: FloatingActionButtonLocation.centerFloat,
       floatingActionButton: carrito.isNotEmpty
@@ -618,6 +660,67 @@ class _CatalogoWebState extends State<CatalogoWeb> {
           fit: BoxFit.scaleDown,
           child: Text(label, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w900))
         ),
+      ),
+    );
+  }
+
+  Widget _construirHeaderCompleto() {
+    return Container(
+      padding: EdgeInsets.only(
+        top: MediaQuery.of(context).padding.top + 10,
+        bottom: 20,
+        left: 15,
+        right: 15,
+      ),
+      decoration: const BoxDecoration(
+        borderRadius: BorderRadius.vertical(bottom: Radius.circular(35)),
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [Color(0xFF1A237E), Color(0xFF0D47A1), Color(0xFF1976D2)],
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black38,
+            blurRadius: 10,
+            offset: Offset(0, 4),
+          ),
+        ],
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: estaBuscando ? _barraBusqueda() : _infoNegocioBanner(),
+          ),
+          if (!estaBuscando) ...[
+            IconButton(
+              icon: const Icon(Icons.search, color: Colors.white, size: 26),
+              onPressed: () => setState(() => estaBuscando = true),
+            ),
+            Padding(
+              padding: const EdgeInsets.only(right: 5, left: 5),
+              child: InkWell(
+                onTap: _irABoxi,
+                borderRadius: BorderRadius.circular(12),
+                child: Container(
+                  padding: const EdgeInsets.all(6),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(12),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withOpacity(0.2),
+                        blurRadius: 6,
+                        offset: const Offset(0, 3),
+                      ),
+                    ],
+                  ),
+                  child: Image.asset('assets/icon.png', width: 28, height: 28),
+                ),
+              ),
+            ),
+          ],
+        ],
       ),
     );
   }
@@ -1906,6 +2009,110 @@ class _CatalogoWebState extends State<CatalogoWeb> {
       ],
     );
   }
+  Widget _pantallaEnActualizacion(String nombreNegocio) {
+    return Scaffold(
+      backgroundColor: const Color(0xFF0A1628),
+      body: Center(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(30),
+          child: Container(
+            constraints: const BoxConstraints(maxWidth: 500),
+            padding: const EdgeInsets.symmetric(horizontal: 25, vertical: 40),
+            decoration: BoxDecoration(
+              color: Colors.white.withOpacity(0.06),
+              borderRadius: BorderRadius.circular(30),
+              border: Border.all(color: Colors.white.withOpacity(0.12)),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withOpacity(0.4),
+                  blurRadius: 30,
+                  offset: const Offset(0, 10),
+                ),
+              ],
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(20),
+                  decoration: BoxDecoration(
+                    color: Colors.amber.withOpacity(0.15),
+                    shape: BoxShape.circle,
+                    border: Border.all(color: Colors.amber.withOpacity(0.4)),
+                  ),
+                  child: const Icon(
+                    Icons.build_circle_rounded,
+                    color: Colors.amber,
+                    size: 60,
+                  ),
+                ),
+                const SizedBox(height: 25),
+                Text(
+                  nombreNegocio.toUpperCase(),
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    fontSize: 22,
+                    fontWeight: FontWeight.w900,
+                    color: Colors.white,
+                    letterSpacing: 1.2,
+                  ),
+                ),
+                const SizedBox(height: 15),
+                Container(
+                  width: 50,
+                  height: 3,
+                  decoration: BoxDecoration(
+                    color: Colors.amber,
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                ),
+                const SizedBox(height: 20),
+                Text(
+                  "Página actualmente en actualización por parte del propietario de $nombreNegocio.",
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 15,
+                    height: 1.5,
+                    color: Colors.white.withOpacity(0.85),
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  "Por favor, regresa más tarde o comunícate directamente con el negocio.",
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: Colors.white.withOpacity(0.5),
+                  ),
+                ),
+                const SizedBox(height: 35),
+                ElevatedButton.icon(
+                  onPressed: _irABoxi,
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: Colors.white,
+                    foregroundColor: const Color(0xFF0D47A1),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 24,
+                      vertical: 14,
+                    ),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(25),
+                    ),
+                  ),
+                  icon: Image.asset('assets/icon.png', width: 22, height: 22),
+                  label: const Text(
+                    "Conoce Boxi",
+                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 class _DialogoVariantesWeb extends StatefulWidget {
@@ -2389,5 +2596,31 @@ String? formatearVencimientoDescuento(
     }
   } catch (_) {
     return null;
+  }
+}
+
+class _SliverBarraCategoriasDelegate extends SliverPersistentHeaderDelegate {
+  final Widget child;
+  static const double _altura = 62.0;
+
+  _SliverBarraCategoriasDelegate({required this.child});
+
+  @override
+  double get minExtent => _altura;
+  @override
+  double get maxExtent => _altura;
+
+  @override
+  Widget build(
+    BuildContext context,
+    double shrinkOffset,
+    bool overlapsContent,
+  ) {
+    return child;
+  }
+
+  @override
+  bool shouldRebuild(covariant _SliverBarraCategoriasDelegate oldDelegate) {
+    return oldDelegate.child != child;
   }
 }

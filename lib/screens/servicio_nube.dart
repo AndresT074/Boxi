@@ -694,7 +694,10 @@ class ServicioNube {
         }
       }
 
-      if (!consultaExitosa) return;
+      if (!consultaExitosa || idsNube.isEmpty) {
+        // 🛑 ESCUDO ACTIVO: Si la nube no devolvió IDs, NUNCA borrar la base de datos local
+        return;
+      }
 
       final registrosLocales = await dbLocal.query(tabla, columns: ['id']);
       final List<int> idsLocales = registrosLocales.map((row) => row['id'] as int).toList();
@@ -1003,6 +1006,9 @@ class ServicioNube {
             mapBruto.forEach((k, v) {
               if (colsProds.contains(k)) mapLimpio[k] = v;
             });
+
+            // 🛡️ SALVAVIDAS: Garantiza que precio_compra nunca sea nulo para evitar el error de SQLite
+            mapLimpio['precio_compra'] ??= 0;
 
             batch.insert(
               'productos',
@@ -1422,9 +1428,12 @@ class ServicioNube {
 
       final negocioData = {
         'nombre_negocio': prefs.getString('nombre_negocio') ?? "MI NEGOCIO",
-        'logo_base64': logo, 
+        'logo_base64': logo,
         'email': user.email ?? "",
-        'whatsapp_admin': prefs.getString('whatsapp_admin') ?? ""
+        'whatsapp_admin': prefs.getString('whatsapp_admin') ?? "",
+        'es_premium': esPremium,
+        'es_de_por_vida': prefs.getBool('es_de_por_vida') ?? false,
+        'fecha_vencimiento': prefs.getString('fecha_vencimiento_premium'),
       };
 
       // 2. Obtener Categorías Activas e Inactivas
@@ -1439,32 +1448,48 @@ class ServicioNube {
         }
       }
 
-      // 3. Obtener Productos Activos
-      final prodSnap = await db.query('productos', where: 'activo = 1', orderBy: 'orden ASC, id DESC');
+      // 3. Obtener Productos Activos y PURGAR datos pesados/privados para la web
+      final prodSnap = await db.query(
+        'productos',
+        where: 'activo = 1',
+        orderBy: 'orden ASC, id DESC',
+      );
       List<Map<String, dynamic>> productos = [];
       Set<String> catsDesdeProductos = {};
-      Map<String, String> fotosVariantesCache = {}; 
+      Map<String, String> fotosVariantesCache =
+          {}; // 👈 Define el mapa para evitar los errores de compilación
 
       for (var row in prodSnap) {
         var map = Map<String, dynamic>.from(row);
+        // 🛡️ Mantener precio_compra intacto para cálculo de costos y contabilidad local
+        map.remove('ganancia');
+        map.remove('proveedor_id');
+
         String foto = map['foto_path']?.toString() ?? "";
         
         if (map['categoria'] != null && map['categoria'].toString().isNotEmpty) {
           catsDesdeProductos.add(map['categoria'].toString());
         }
 
+        // 🛑 ESCUDO ANTI-MEGABYTES: Si una foto no es Cloudinary (ej: Base64 gigante), jamás enviarla al JSON web
         if (foto.isNotEmpty && !foto.startsWith('http')) {
-           if (esPremium && hayInternet) {
-             String urlFoto = await subirImagenACloudinary(foto);
-             if (urlFoto.isNotEmpty) {
-               map['foto_path'] = urlFoto;
-               await db.update('productos', {'foto_path': urlFoto}, where: 'id = ?', whereArgs: [map['id']]);
-             } else {
-               map['foto_path'] = ""; 
-             }
-           } else {
-             map['foto_path'] = "";
-           }
+          if (esPremium && hayInternet) {
+            String urlFoto = await subirImagenACloudinary(foto);
+            if (urlFoto.isNotEmpty) {
+              map['foto_path'] = urlFoto;
+              await db.update(
+                'productos',
+                {'foto_path': urlFoto},
+                where: 'id = ?',
+                whereArgs: [map['id']],
+              );
+            } else {
+              map['foto_path'] = "";
+            }
+          } else {
+            map['foto_path'] =
+                ""; // Evita meter cadenas base64 de 300KB en la nube
+          }
         }
 
         if (map['variantes'] != null && map['variantes'].toString().length > 5) {
@@ -1600,23 +1625,30 @@ class ServicioNube {
         }
       }
 
-      // Armar y subir JSON
+      // Armar y subir JSON ultra liviano para clientes web (ahorra megas masivamente)
       Map<String, dynamic> superJson = {
         'negocio': negocioData,
         'categorias': categorias,
-        'categorias_inactivas': categoriasInactivas,
         'productos': productos,
-        'productos_inactivos': productosInactivos,
-        'fotosVariantesCache': fotosVariantesCache,
         'ultima_actualizacion': DateTime.now().toIso8601String()
       };
 
       // 🔥 1. SUBIR CATÁLOGO A RTDB
-      DatabaseReference ref = FirebaseDatabase.instance.ref("catalogos_web/${user.uid}");
+      DatabaseReference ref = FirebaseDatabase.instance.ref(
+        "catalogos_web/${user.uid}",
+      );
       await ref.set(superJson);
 
+      // 🛑 Guarda la fecha para que el teléfono no intente auto-descargar su propia subida
+      await prefs.setString(
+        'rt_timestamp_catalogo_${user.uid}',
+        superJson['ultima_actualizacion'],
+      );
+
       // 🔥 2. ACTUALIZAR SYNC TRIGGERS PARA ALERTAR A LA WEB Y OTROS DISPOSITIVOS
-      DatabaseReference refTrigger = FirebaseDatabase.instance.ref("sync_triggers/${user.uid}");
+      DatabaseReference refTrigger = FirebaseDatabase.instance.ref(
+        "sync_triggers/${user.uid}",
+      );
       await refTrigger.update({
         'productos': ServerValue.timestamp,
         'catalogos_web': ServerValue.timestamp,
@@ -2247,7 +2279,10 @@ class ServicioNube {
     final uid = _auth.currentUser?.uid;
     if (uid == null) return null;
 
-    DatabaseReference ref = FirebaseDatabase.instance.ref("catalogos_web/$uid");
+    // 🔥 AHORRO DE 99% DE ANCHO DE BANDA: Escucha un trigger liviano de 8 bytes en vez de todo el catálogo
+    DatabaseReference ref = FirebaseDatabase.instance.ref(
+      "sync_triggers/$uid/catalogos_web",
+    );
     return ref.onValue.listen((event) {
       if (event.snapshot.exists) {
         onUpdate();

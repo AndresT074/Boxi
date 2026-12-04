@@ -10,6 +10,41 @@ import 'servicio_nube.dart';
 
 class PantallaPremium extends StatefulWidget {
   const PantallaPremium({super.key});
+
+  static Future<bool> verificarExpiracionSuscripcion() async {
+    final prefs = await SharedPreferences.getInstance();
+    bool esPremium = prefs.getBool('es_premium') ?? false;
+    if (!esPremium) return false;
+
+    bool esDePorVida = prefs.getBool('es_de_por_vida') ?? false;
+    if (esDePorVida) return true; // Nunca vence
+
+    String? fechaVencStr = prefs.getString('fecha_vencimiento_premium');
+    if (fechaVencStr != null) {
+      DateTime? fechaVenc = DateTime.tryParse(fechaVencStr);
+      if (fechaVenc != null && DateTime.now().isAfter(fechaVenc)) {
+        // Suscripción vencida: degradar a cuenta gratuita
+        await prefs.setBool('es_premium', false);
+        await prefs.remove('fecha_vencimiento_premium');
+
+        final user = FirebaseAuth.instance.currentUser;
+        if (user != null) {
+          try {
+            await FirebaseFirestore.instance
+                .collection('usuarios')
+                .doc(user.uid)
+                .set({
+                  'es_premium': false,
+                  'motivo_degradacion': 'suscripcion_vencida',
+                }, SetOptions(merge: true));
+          } catch (_) {}
+        }
+        return false;
+      }
+    }
+    return true;
+  }
+
   @override
   State<PantallaPremium> createState() => _PantallaPremiumState();
 }
@@ -19,7 +54,20 @@ class _PantallaPremiumState extends State<PantallaPremium> {
   bool _procesando = false;
   bool _cargandoTienda = true; 
   bool _yaEsPro = false; // 👈 NUEVO: Estado si ya es usuario Premium
-  ProductDetails? _productoPro; 
+  static const String idDePorVida = 'boxi_premium_pro';
+  static const String idMensual = 'boxi_sub_mensual';
+  static const String idTrimestral = 'boxi_sub_trimestral';
+  static const String idAnual = 'boxi_sub_anual';
+
+  static const Set<String> _kIds = {
+    idDePorVida,
+    idMensual,
+    idTrimestral,
+    idAnual,
+  };
+
+  final Map<String, ProductDetails> _productosDisponibles = {};
+  String _planSeleccionado = idDePorVida;
   StreamSubscription<List<PurchaseDetails>>? _subscription;
 
   @override
@@ -71,20 +119,18 @@ class _PantallaPremiumState extends State<PantallaPremium> {
         return;
       }
 
-      const Set<String> kIds = {'boxi_premium_pro'};
-      final ProductDetailsResponse response = await _iap.queryProductDetails(kIds);
+      final ProductDetailsResponse response = await _iap.queryProductDetails(
+        _kIds,
+      );
 
       if (response.productDetails.isNotEmpty) {
-        if (mounted) {
-          setState(() {
-            _productoPro = response.productDetails[0];
-            _cargandoTienda = false;
-          });
+        for (var p in response.productDetails) {
+          _productosDisponibles[p.id] = p;
         }
-      } else {
-        if (mounted) setState(() => _cargandoTienda = false);
       }
     } catch (e) {
+      debugPrint("Error cargando productos IAP: $e");
+    } finally {
       if (mounted) setState(() => _cargandoTienda = false);
     }
   }
@@ -159,15 +205,42 @@ class _PantallaPremiumState extends State<PantallaPremium> {
         'estado': 'completada', 
       }, SetOptions(merge: true));
 
+      bool esDePorVida = purchase.productID == idDePorVida;
+      DateTime? fechaVencimiento;
+
+      if (!esDePorVida) {
+        DateTime ahora = DateTime.now();
+        if (purchase.productID == idMensual) {
+          fechaVencimiento = ahora.add(const Duration(days: 32));
+        } else if (purchase.productID == idTrimestral) {
+          fechaVencimiento = ahora.add(const Duration(days: 93));
+        } else if (purchase.productID == idAnual) {
+          fechaVencimiento = ahora.add(const Duration(days: 367));
+        }
+      }
+
       await db.collection('usuarios').doc(user.uid).set({
         'es_premium': true,
+        'es_de_por_vida': esDePorVida,
+        'plan_id': purchase.productID,
         'fecha_pago': DateTime.now().toIso8601String(),
+        'fecha_vencimiento': fechaVencimiento?.toIso8601String(),
         'order_id': idTransaccion,
-        'motivo_degradacion': FieldValue.delete(), 
+        'motivo_degradacion': FieldValue.delete(),
       }, SetOptions(merge: true));
 
       final prefs = await SharedPreferences.getInstance();
       await prefs.setBool('es_premium', true);
+      await prefs.setBool('es_de_por_vida', esDePorVida);
+      await prefs.setString('plan_id', purchase.productID);
+      if (fechaVencimiento != null) {
+        await prefs.setString(
+          'fecha_vencimiento_premium',
+          fechaVencimiento.toIso8601String(),
+        );
+      } else {
+        await prefs.remove('fecha_vencimiento_premium');
+      }
       await prefs.setString('order_id', idTransaccion);
       await prefs.setBool("descarga_completa_${user.uid}", true);
 
@@ -194,15 +267,19 @@ class _PantallaPremiumState extends State<PantallaPremium> {
   }
 
   Future<void> _comprarNivelPro() async {
-    if (_productoPro == null) return; 
+    final prod = _productosDisponibles[_planSeleccionado];
+    if (prod == null) return;
 
     setState(() => _procesando = true);
     try {
-      final PurchaseParam purchaseParam = PurchaseParam(productDetails: _productoPro!);
+      final PurchaseParam purchaseParam = PurchaseParam(productDetails: prod);
+      // buyNonConsumable procesa tanto suscripciones como compras únicas de por vida
       await _iap.buyNonConsumable(purchaseParam: purchaseParam);
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text("$e"), backgroundColor: Colors.red));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text("$e"), backgroundColor: Colors.red),
+        );
         setState(() => _procesando = false);
       }
     }
@@ -316,19 +393,53 @@ class _PantallaPremiumState extends State<PantallaPremium> {
 
                         const SizedBox(height: 20),
                         _tablaComparativa(),
-                        const SizedBox(height: 25),
-                        const Text("PAGO ÚNICO - ACCESO DE POR VIDA", style: TextStyle(color: Colors.white54, fontSize: 11, fontWeight: FontWeight.bold)),
-                        if (_cargandoTienda)
-                           const Padding(
-                             padding: EdgeInsets.symmetric(vertical: 10),
-                             child: CircularProgressIndicator(color: Colors.amberAccent, strokeWidth: 2),
-                           )
-                        else
-                          Text(
-                            _productoPro?.price ?? "\$8.25 USD", 
-                            style: const TextStyle(color: Colors.white, fontSize: 36, fontWeight: FontWeight.w900)
+                        const SizedBox(height: 20),
+                        const Text(
+                          "ELIGE TU PLAN PRO",
+                          style: TextStyle(
+                            color: Colors.white70,
+                            fontSize: 12,
+                            fontWeight: FontWeight.bold,
+                            letterSpacing: 1.2,
                           ),
-                        const SizedBox(height: 25),
+                        ),
+                        const SizedBox(height: 12),
+                        if (_cargandoTienda)
+                          const Padding(
+                            padding: EdgeInsets.symmetric(vertical: 20),
+                            child: CircularProgressIndicator(
+                              color: Colors.amberAccent,
+                              strokeWidth: 2,
+                            ),
+                          )
+                        else ...[
+                          _opcionPlan(
+                            idMensual,
+                            "1 Mes",
+                            "\$12.990",
+                            "Renovación mensual",
+                          ),
+                          _opcionPlan(
+                            idTrimestral,
+                            "3 Meses",
+                            "\$34.990",
+                            "Ahorra 10% trimestral",
+                          ),
+                          _opcionPlan(
+                            idAnual,
+                            "1 Año",
+                            "\$119.990",
+                            "Ahorra 23% anual",
+                          ),
+                          _opcionPlan(
+                            idDePorVida,
+                            "De Por Vida 👑",
+                            "\$349.000",
+                            "Pago único para siempre",
+                            destacado: true,
+                          ),
+                        ],
+                        const SizedBox(height: 15),
                         if (_procesando) 
                           const Column(
                             children: [
@@ -340,17 +451,39 @@ class _PantallaPremiumState extends State<PantallaPremium> {
                         else Column(
                           children: [
                             if (!_yaEsPro) ...[
-                              ElevatedButton(
-                                style: ElevatedButton.styleFrom(
-                                  backgroundColor: _productoPro != null ? Colors.amberAccent : Colors.grey, 
-                                  minimumSize: const Size(double.infinity, 60), 
-                                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(15))
+                                ElevatedButton(
+                                  style: ElevatedButton.styleFrom(
+                                    backgroundColor:
+                                        _productosDisponibles.containsKey(
+                                          _planSeleccionado,
+                                        )
+                                        ? Colors.amberAccent
+                                        : Colors.grey,
+                                    minimumSize: const Size(
+                                      double.infinity,
+                                      60,
+                                    ),
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(15),
+                                    ),
+                                  ),
+                                  onPressed:
+                                      _productosDisponibles.containsKey(
+                                        _planSeleccionado,
+                                      )
+                                      ? _comprarNivelPro
+                                      : null,
+                                  child: const Text(
+                                    "OBTENER NIVEL PRO 👑",
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.w900,
+                                      fontSize: 18,
+                                      color: Colors.black,
+                                    ),
+                                  ),
                                 ),
-                                onPressed: _productoPro != null ? _comprarNivelPro : null,
-                                child: const Text("OBTENER NIVEL PRO 👑", style: TextStyle(fontWeight: FontWeight.w900, fontSize: 18, color: Colors.black)),
-                              ),
-                              const SizedBox(height: 12),
-                            ],
+                                const SizedBox(height: 12),
+                              ],
                             
                             // 🔄 BOTÓN DE RESTAURAR COMPRAS OBLIGATORIO
                             TextButton.icon(
@@ -424,4 +557,79 @@ class _PantallaPremiumState extends State<PantallaPremium> {
   }
 
   Widget _buildFondoDecorativo() => Container(decoration: const BoxDecoration(gradient: LinearGradient(colors: [Color(0xFF0D1B2A), Color(0xFF1B263B)], begin: Alignment.topLeft, end: Alignment.bottomRight)));
+  Widget _opcionPlan(
+    String id,
+    String titulo,
+    String precioFallback,
+    String subtitulo, {
+    bool destacado = false,
+  }) {
+    bool seleccionado = _planSeleccionado == id;
+    String precio = _productosDisponibles[id]?.price ?? precioFallback;
+
+    return GestureDetector(
+      onTap: () => setState(() => _planSeleccionado = id),
+      child: Container(
+        margin: const EdgeInsets.only(bottom: 8),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        decoration: BoxDecoration(
+          color: seleccionado
+              ? (destacado
+                    ? Colors.amber.withOpacity(0.2)
+                    : Colors.cyanAccent.withOpacity(0.15))
+              : Colors.black.withOpacity(0.25),
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(
+            color: seleccionado
+                ? (destacado ? Colors.amberAccent : Colors.cyanAccent)
+                : (destacado
+                      ? Colors.amberAccent.withOpacity(0.4)
+                      : Colors.white10),
+            width: seleccionado ? 2 : 1,
+          ),
+        ),
+        child: Row(
+          children: [
+            Icon(
+              seleccionado
+                  ? Icons.radio_button_checked
+                  : Icons.radio_button_off,
+              color: seleccionado
+                  ? (destacado ? Colors.amberAccent : Colors.cyanAccent)
+                  : Colors.white38,
+              size: 20,
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    titulo,
+                    style: TextStyle(
+                      color: destacado ? Colors.amberAccent : Colors.white,
+                      fontWeight: FontWeight.bold,
+                      fontSize: 13,
+                    ),
+                  ),
+                  Text(
+                    subtitulo,
+                    style: const TextStyle(color: Colors.white54, fontSize: 10),
+                  ),
+                ],
+              ),
+            ),
+            Text(
+              precio,
+              style: TextStyle(
+                color: destacado ? Colors.amberAccent : Colors.white,
+                fontWeight: FontWeight.w900,
+                fontSize: 15,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }

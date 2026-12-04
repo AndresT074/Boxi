@@ -164,6 +164,19 @@ class _PantallaPrincipalState extends State<PantallaPrincipal>
 
     await ServicioNube.procesarColaOffline();
 
+    // 🚀 AUTO-OPTIMIZACIÓN INMEDIATA AL ABRIR LA APP (Solo para usuarios Pro)
+    if (_esPremium && await ServicioNube.tieneInternet()) {
+      bool yaPasaALiviano =
+          prefs.getBool('catalogo_optimizado_v1_${user.uid}') ?? false;
+      if (!yaPasaALiviano) {
+        debugPrint(
+          "⚡ Auto-optimizando catálogo web a versión ultra liviana...",
+        );
+        await ServicioNube.compilarYSubirCatalogoRTDB();
+        await prefs.setBool('catalogo_optimizado_v1_${user.uid}', true);
+      }
+    }
+
     // Actualizar Token FCM únicamente si cambió el token
     try {
       String? fcmToken = await FirebaseMessaging.instance.getToken();
@@ -208,13 +221,22 @@ class _PantallaPrincipalState extends State<PantallaPrincipal>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
+      PantallaPremium.verificarExpiracionSuscripcion().then((
+        sigueVigente,
+      ) async {
+        if (!sigueVigente && mounted) {
+          await _cargarConfig();
+        }
+      });
       ServicioNube.procesarColaOffline().then((_) async {
         await _sincronizarSoloSiHayCambios();
         if (mounted) {
-          await _cargar(); // 🔥 Recarga los productos editados offline en pantalla
+          await _cargar();
         }
       });
-      debugPrint("▶️ App en primer plano: Cola offline procesada e inventario recargado.");
+      debugPrint(
+        "▶️ App en primer plano: Cola offline procesada e inventario recargado.",
+      );
     }
   }
   
@@ -234,6 +256,7 @@ class _PantallaPrincipalState extends State<PantallaPrincipal>
     extDir ??= await getApplicationDocumentsDirectory();
     _localBoxiPath = prefs.getString('local_boxi_path') ?? "${extDir.path}/Boxi";
     
+    await PantallaPremium.verificarExpiracionSuscripcion();
     String nombre = prefs.getString('nombre_negocio') ?? "MI NEGOCIO";
     String nuevaPath = prefs.getString('logo_path') ?? "";
     bool nuevoPremium = prefs.getBool('es_premium') ?? false;
@@ -5295,14 +5318,22 @@ class _PantallaPrincipalState extends State<PantallaPrincipal>
             Map<String, List<Map<String, dynamic>>> grupos = {
               '_sin_categoria': [],
             };
+            Map<String, String> catNormalizadas = {};
+
             for (var cat in categorias) {
-              grupos[cat['nombre']] = [];
+              String nombreReal = cat['nombre'].toString();
+              grupos[nombreReal] = [];
+              catNormalizadas[nombreReal.trim().toLowerCase()] = nombreReal;
             }
 
             for (var p in filtrados) {
-              String? cat = p['categoria'];
-              if (cat != null && grupos.containsKey(cat)) {
-                grupos[cat]!.add(p);
+              String? catProd = p['categoria']?.toString().trim();
+              String? catClave = (catProd != null)
+                  ? catNormalizadas[catProd.toLowerCase()]
+                  : null;
+
+              if (catClave != null && grupos.containsKey(catClave)) {
+                grupos[catClave]!.add(p);
               } else {
                 grupos['_sin_categoria']!.add(p);
               }

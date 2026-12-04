@@ -41,20 +41,11 @@
           ]
         },
         {
-          "source": "**/*.@(js|json)",
+          "source": "**/*.@(js|wasm|css|png|jpg|jpeg|gif|svg|woff|woff2|ttf|eot)",
           "headers": [
             {
               "key": "Cache-Control",
-              "value": "no-cache, no-store, must-revalidate"
-            }
-          ]
-        },
-        {
-          "source": "**/*.@(css|png|jpg|jpeg|gif|svg|woff|woff2|ttf|eot)",
-          "headers": [
-            {
-              "key": "Cache-Control",
-              "value": "public, max-age=86400"
+              "value": "public, max-age=2592000"
             }
           ]
         }
