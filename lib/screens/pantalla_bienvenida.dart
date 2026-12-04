@@ -1101,24 +1101,49 @@ class _PantallaBienvenidaState extends State<PantallaBienvenida>
                         Column(
                           children: [
                             const CircularProgressIndicator(
-                                color: Colors.cyanAccent),
+                              color: Colors.cyanAccent,
+                            ),
                             const SizedBox(height: 15),
-                            const Text("Cargando tu negocio...",
-                                style: TextStyle(
-                                    color: Colors.white70, fontSize: 12)),
+                            const Text(
+                              "Cargando tu negocio...",
+                              style: TextStyle(
+                                color: Colors.white70,
+                                fontSize: 12,
+                              ),
+                            ),
                             SizedBox(height: h * 0.04),
                           ],
                         )
+                      else if (user == null)
+                        // 🔥 BOTÓN ÚNICO SI NO HA INICIADO SESIÓN
+                        _buildAccionCard(
+                          "INGRESAR",
+                          Colors.cyanAccent,
+                          Icons.login_rounded,
+                          () {
+                            Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                builder: (_) => const PantallaLogin(),
+                              ),
+                            ).then((_) => _sincronizarAlEntrar());
+                          },
+                        )
                       else ...[
-                        _buildAccionCard("MODO VENTAS", Colors.orangeAccent,
-                            Icons.shopping_cart, () => _acceder(false)),
+                        _buildAccionCard(
+                          "MODO VENTAS",
+                          Colors.orangeAccent,
+                          Icons.shopping_cart,
+                          () => _acceder(false),
+                        ),
                         SizedBox(height: h * 0.01),
                         _buildAccionCard(
-                            "ADMINISTRACIÓN",
-                            Colors.cyanAccent,
-                            Icons.admin_panel_settings,
-                            () => _acceder(true),
-                            esAdmin: true),
+                          "ADMINISTRACIÓN",
+                          Colors.cyanAccent,
+                          Icons.admin_panel_settings,
+                          () => _acceder(true),
+                          esAdmin: true,
+                        ),
                       ],
                       SizedBox(height: h * 0.03),
                       if (user != null)
