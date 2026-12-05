@@ -194,13 +194,22 @@ class _CatalogoWebState extends State<CatalogoWeb> {
           _esAdminPremium = esPrem;
         }
 
+        // 1. Cargar SOLO las categorías ACTIVAS
+        Set<String> nombresCategoriasActivas = {};
         if (datos['categorias'] != null) {
           List<Map<String, dynamic>> listaCats = [];
-          
-          // 🔥 Evitar crasheo si Firebase RTDB metió un 'null' en la lista
           for (var e in (datos['categorias'] as List)) {
             if (e != null) {
-              listaCats.add(Map<String, dynamic>.from(e));
+              var catMap = Map<String, dynamic>.from(e);
+              bool act =
+                  catMap['activo'] == null ||
+                  catMap['activo'] == true ||
+                  catMap['activo'] == 1 ||
+                  catMap['activo'] == '1';
+              if (act) {
+                listaCats.add(catMap);
+                nombresCategoriasActivas.add(catMap['nombre'].toString());
+              }
             }
           }
           listaCats.sort((a, b) {
@@ -208,19 +217,40 @@ class _CatalogoWebState extends State<CatalogoWeb> {
             int oB = int.tryParse(b['orden']?.toString() ?? '0') ?? 0;
             return oA.compareTo(oB);
           });
-          _categoriasOrdenadas = listaCats.map((c) => c['nombre'].toString()).toList();
+          _categoriasOrdenadas = listaCats
+              .map((c) => c['nombre'].toString())
+              .toList();
           for (var cat in _categoriasOrdenadas) {
             _categoriaKeys[cat] = GlobalKey();
           }
           _categoriaKeys['Otros Productos'] = GlobalKey();
-          debugPrint("🚀 [DIAGNOSIS] Categorías ordenadas cargadas: $_categoriasOrdenadas");
         }
 
+        // 2. Cargar productos activos Y DESCARTAR los que pertenezcan a una categoría apagada o inactiva
         if (datos['productos'] != null) {
           _productos = (datos['productos'] as List)
+              .where((e) => e != null)
               .map((e) => Map<String, dynamic>.from(e))
+              .where((p) {
+                String? catProd = p['categoria']?.toString().trim();
+                // Si el producto tiene categoría pero esa categoría está inactiva/apagada, se oculta en la web
+                if (catProd != null &&
+                    catProd.isNotEmpty &&
+                    !nombresCategoriasActivas.contains(catProd)) {
+                  return false;
+                }
+                return true;
+              })
+              .map((p) {
+                // 🛡️ Omitir datos privados en la memoria del navegador
+                p.remove('precio_compra');
+                p.remove('proveedor_id');
+                return p;
+              })
               .toList();
-          debugPrint("🚀 [DIAGNOSIS] Cantidad de productos cargados: ${_productos.length}");
+          debugPrint(
+            "🚀 [DIAGNOSIS] Cantidad de productos válidos cargados en web: ${_productos.length}",
+          );
         }
 
         setState(() {

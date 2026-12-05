@@ -1007,7 +1007,32 @@ class ServicioNube {
               if (colsProds.contains(k)) mapLimpio[k] = v;
             });
 
-            // 🛡️ SALVAVIDAS: Garantiza que precio_compra nunca sea nulo para evitar el error de SQLite
+            // 🛡️ Si la nube trae precio 0 o nulo pero en el celular ya había un precio real, NO sobreescribir con 0
+            int prodId = (mapLimpio['id'] as num?)?.toInt() ?? -1;
+            if (prodId != -1) {
+              final prodExistente = await dbLocal.query(
+                'productos',
+                columns: ['precio_compra', 'proveedor_id'],
+                where: 'id = ?',
+                whereArgs: [prodId],
+              );
+              if (prodExistente.isNotEmpty) {
+                double pcExistente =
+                    (prodExistente.first['precio_compra'] as num?)
+                        ?.toDouble() ??
+                    0.0;
+                double pcNube =
+                    (mapLimpio['precio_compra'] as num?)?.toDouble() ?? 0.0;
+                if (pcExistente > 0 && pcNube <= 0) {
+                  mapLimpio['precio_compra'] = pcExistente;
+                }
+                if (prodExistente.first['proveedor_id'] != null &&
+                    mapLimpio['proveedor_id'] == null) {
+                  mapLimpio['proveedor_id'] =
+                      prodExistente.first['proveedor_id'];
+                }
+              }
+            }
             mapLimpio['precio_compra'] ??= 0;
 
             batch.insert(
@@ -1060,6 +1085,33 @@ class ServicioNube {
             mapBruto.forEach((k, v) {
               if (colsProds.contains(k)) mapLimpio[k] = v;
             });
+
+            int prodInactId = (mapLimpio['id'] as num?)?.toInt() ?? -1;
+            if (prodInactId != -1) {
+              final prodExistente = await dbLocal.query(
+                'productos',
+                columns: ['precio_compra', 'proveedor_id'],
+                where: 'id = ?',
+                whereArgs: [prodInactId],
+              );
+              if (prodExistente.isNotEmpty) {
+                double pcExistente =
+                    (prodExistente.first['precio_compra'] as num?)
+                        ?.toDouble() ??
+                    0.0;
+                double pcNube =
+                    (mapLimpio['precio_compra'] as num?)?.toDouble() ?? 0.0;
+                if (pcExistente > 0 && pcNube <= 0) {
+                  mapLimpio['precio_compra'] = pcExistente;
+                }
+                if (prodExistente.first['proveedor_id'] != null &&
+                    mapLimpio['proveedor_id'] == null) {
+                  mapLimpio['proveedor_id'] =
+                      prodExistente.first['proveedor_id'];
+                }
+              }
+            }
+            mapLimpio['precio_compra'] ??= 0;
 
             batch.insert(
               'productos',
@@ -1448,48 +1500,32 @@ class ServicioNube {
         }
       }
 
-      // 3. Obtener Productos Activos y PURGAR datos pesados/privados para la web
-      final prodSnap = await db.query(
-        'productos',
-        where: 'activo = 1',
-        orderBy: 'orden ASC, id DESC',
-      );
+      // 3. Obtener Productos Activos
+      final prodSnap = await db.query('productos', where: 'activo = 1', orderBy: 'orden ASC, id DESC');
       List<Map<String, dynamic>> productos = [];
       Set<String> catsDesdeProductos = {};
-      Map<String, String> fotosVariantesCache =
-          {}; // 👈 Define el mapa para evitar los errores de compilación
+      Map<String, String> fotosVariantesCache = {}; 
 
       for (var row in prodSnap) {
         var map = Map<String, dynamic>.from(row);
-        // 🛡️ Mantener precio_compra intacto para cálculo de costos y contabilidad local
-        map.remove('ganancia');
-        map.remove('proveedor_id');
-
         String foto = map['foto_path']?.toString() ?? "";
         
         if (map['categoria'] != null && map['categoria'].toString().isNotEmpty) {
           catsDesdeProductos.add(map['categoria'].toString());
         }
 
-        // 🛑 ESCUDO ANTI-MEGABYTES: Si una foto no es Cloudinary (ej: Base64 gigante), jamás enviarla al JSON web
         if (foto.isNotEmpty && !foto.startsWith('http')) {
-          if (esPremium && hayInternet) {
-            String urlFoto = await subirImagenACloudinary(foto);
-            if (urlFoto.isNotEmpty) {
-              map['foto_path'] = urlFoto;
-              await db.update(
-                'productos',
-                {'foto_path': urlFoto},
-                where: 'id = ?',
-                whereArgs: [map['id']],
-              );
-            } else {
-              map['foto_path'] = "";
-            }
-          } else {
-            map['foto_path'] =
-                ""; // Evita meter cadenas base64 de 300KB en la nube
-          }
+           if (esPremium && hayInternet) {
+             String urlFoto = await subirImagenACloudinary(foto);
+             if (urlFoto.isNotEmpty) {
+               map['foto_path'] = urlFoto;
+               await db.update('productos', {'foto_path': urlFoto}, where: 'id = ?', whereArgs: [map['id']]);
+             } else {
+               map['foto_path'] = ""; 
+             }
+           } else {
+             map['foto_path'] = "";
+           }
         }
 
         if (map['variantes'] != null && map['variantes'].toString().length > 5) {
@@ -1554,12 +1590,14 @@ class ServicioNube {
            if (esPremium && hayInternet) {
              String urlFoto = await subirImagenACloudinary(foto);
              if (urlFoto.isNotEmpty) {
-               map['foto_path'] = urlFoto;
-               await db.update('productos', {'foto_path': urlFoto}, where: 'id = ?', whereArgs: [map['id']]);
-               try {
-                 await FirebaseFirestore.instance.collection('usuarios').doc(user.uid).collection('productos').doc(map['id'].toString()).set({'foto_path': urlFoto}, SetOptions(merge: true));
-               } catch (_) {}
-             } else {
+              map['foto_path'] = urlFoto;
+              await db.update(
+                'productos',
+                {'foto_path': urlFoto},
+                where: 'id = ?',
+                whereArgs: [map['id']],
+              );
+            } else {
                map['foto_path'] = ""; 
              }
            } else {
@@ -1625,11 +1663,14 @@ class ServicioNube {
         }
       }
 
-      // Armar y subir JSON ultra liviano para clientes web (ahorra megas masivamente)
+      // Armar y subir JSON
       Map<String, dynamic> superJson = {
         'negocio': negocioData,
         'categorias': categorias,
+        'categorias_inactivas': categoriasInactivas,
         'productos': productos,
+        'productos_inactivos': productosInactivos,
+        'fotosVariantesCache': fotosVariantesCache,
         'ultima_actualizacion': DateTime.now().toIso8601String()
       };
 
@@ -1646,9 +1687,7 @@ class ServicioNube {
       );
 
       // 🔥 2. ACTUALIZAR SYNC TRIGGERS PARA ALERTAR A LA WEB Y OTROS DISPOSITIVOS
-      DatabaseReference refTrigger = FirebaseDatabase.instance.ref(
-        "sync_triggers/${user.uid}",
-      );
+      DatabaseReference refTrigger = FirebaseDatabase.instance.ref("sync_triggers/${user.uid}");
       await refTrigger.update({
         'productos': ServerValue.timestamp,
         'catalogos_web': ServerValue.timestamp,
